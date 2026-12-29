@@ -51,11 +51,17 @@ def embed_calls(server: FakeServer) -> int:
 
 
 def test_cli_nul_byte_path_is_a_clean_usage_error(tmp_path: Path) -> None:
-    """QA B1 (CLI side): Typer itself rejects an embedded NUL (exit 2, no traceback); the library guard covers the rest."""
+    """QA B1 (CLI side): Typer itself rejects an embedded NUL (exit 2, usage error, no traceback); the library guard covers the rest.
+
+    The wording of the NUL message comes from the interpreter ('embedded null byte' on 3.11, 'embedded null character'
+    on 3.12), so only the behaviour is asserted.
+    """
     with FakeServer() as server:
         config = write_config(tmp_path, server.url)
         result = rag(config, "ingest", "a\x00b")
-    assert result.exit_code == 2 and "Traceback" not in result.output and "null byte" in result.stderr
+    assert result.exit_code == 2
+    assert "Traceback" not in result.output and "Usage:" in result.stderr and "paths" in result.stderr
+    assert result.exception is None or isinstance(result.exception, SystemExit)
     with pytest.raises(RagError) as info:  # a library caller that bypasses Typer gets the typed error
         build_sources([Path("a\x00b")], hf=None)
     assert info.value.code == "INVALID_REQUEST"
