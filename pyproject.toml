@@ -56,7 +56,10 @@ markers = [
   "live: needs a local model server or a public dataset download; never runs in CI",
   "netns: needs the real network (or lack of it); skips the Python-level socket block",
 ]
-filterwarnings = ["error::pytest.PytestUnraisableExceptionWarning"]
+filterwarnings = [
+  "error::pytest.PytestUnraisableExceptionWarning",
+  "ignore:legacy embedding function config:DeprecationWarning",  # chromadb 1.5.9 internals, on .configuration reads
+]
 
 [tool.coverage.run]
 source = ["agentic_rag"]
