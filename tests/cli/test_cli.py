@@ -61,6 +61,20 @@ def test_cli_nul_byte_path_is_a_clean_usage_error(tmp_path: Path) -> None:
     assert info.value.code == "INVALID_REQUEST"
 
 
+def test_cli_reset_with_unknown_loader_keeps_the_index(tmp_path: Path) -> None:
+    """ARCH R3 M1: `--loader nope --reset` exits non-zero with the standard error and the index is unchanged."""
+    with FakeServer() as server:
+        config = write_config(tmp_path, server.url)
+        assert rag(config, "ingest", str(CORPUS)).exit_code == 0
+        embedded = embed_calls(server)
+        result = rag(config, "ingest", str(CORPUS), "--loader", "nope", "--reset")
+        assert result.exit_code == 2 and err(result)["code"] == "INVALID_REQUEST"
+        assert "nope" in err(result)["message"]
+        again = rag(config, "ingest", str(CORPUS))
+        assert again.exit_code == 0 and json.loads(again.stdout)["documents_skipped"] == 3
+        assert embed_calls(server) == embedded
+
+
 def test_cli_reset_with_invalid_hf_options_keeps_the_index(tmp_path: Path) -> None:
     """ARCH R2 M1 via the CLI flags: --hf-split and --hf-limit 0 are rejected before --reset wipes anything."""
     with FakeServer() as server:

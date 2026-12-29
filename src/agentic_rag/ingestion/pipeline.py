@@ -123,6 +123,12 @@ class IngestionPipeline:
                 continue
             if source.path is None:
                 raise RagError("INVALID_REQUEST", "A path source needs a path.")
+            if source.loader and self.registry.get(source.loader) is None:  # per-file resolution would be too late
+                raise RagError(
+                    "INVALID_REQUEST",
+                    f"Unknown loader {source.loader!r}. Available: {', '.join(self.registry.names())}.",
+                    {"field": "loader", "available": self.registry.names()},
+                )
             if source.trusted_root is None:
                 resolved = resolve_under_roots(source.path, self.cfg.ingest.allowed_roots)
                 trusted = next(

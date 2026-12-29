@@ -338,6 +338,8 @@ async def test_reset_with_invalid_input_leaves_the_existing_index_intact(tmp_pat
         "NOT_FOUND": Source(kind="path", uri="ghost", path=tmp_path / "ghost", trusted_root=tmp_path),
         "PATH_NOT_ALLOWED": Source(kind="path", uri="o", path=outside / "x.txt"),  # untrusted and outside allowed_roots
         "HF_DATASET_INVALID": Source(kind="huggingface", uri="../../etc/passwd"),
+        # ARCH R3 M1: an unknown --loader name is a run-level input error, not a per-file failure after the wipe.
+        "INVALID_REQUEST": Source(kind="path", uri="i", path=inbox, trusted_root=inbox, loader="nope"),
     }
     for code, source in bad_sources.items():
         with pytest.raises(RagError) as info:
