@@ -99,6 +99,9 @@ def test_status_records_the_first_github_run_and_the_waived_advisories() -> None
     assert "52626646148" in gates and "offline-netns" in gates and "passed" in gates
     assert "did not read" in gates and "continue-on-error" in gates  # the probe is a finding, not a gate
     assert "has not yet gone green" in gates and "Dependency audit" in gates
+    assert "13 ignored" in gates and "Secret scan" in gates and "scripts/check_secret_scan.py" in gates
+    secret = next(line for line in gates.splitlines() if "Secret scan" in line)
+    assert "has not yet gone green" in secret and "unconfirmed" in secret and "file, line and type" in secret
     assert "has not been run" not in gates  # the old 'pip-audit has not been run' sentence is gone
     section = status.split("## Known limitations (M1)", 1)[1].split("\n### ", 1)[0]
     for needle in (
@@ -108,7 +111,7 @@ def test_status_records_the_first_github_run_and_the_waived_advisories() -> None
     ):  # fmt: skip
         assert needle in section, needle
     readme = (REPO / "README.md").read_text(encoding="utf-8")
-    assert "52626646148" in readme and "has not yet gone green" in readme
+    assert "52626646148" in readme and "secret-scan step" in readme and "not yet gone" in readme
 
 
 def test_known_limitations_and_release_gates_are_recorded() -> None:

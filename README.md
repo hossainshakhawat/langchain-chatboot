@@ -101,5 +101,6 @@ accepts RFC 5737 documentation addresses, `HuggingFaceEmbeddings` loads lazily o
 `timeout_s` overrides the chat timeout, and the soft-deadline check budgets one synthesizer attempt. The offline-netns CI job passed on a GitHub-hosted runner
 (GitHub Actions run 52626646148; the telemetry probe step is a finding, not a gate, and its output has not been read),
 as did lint, types and tests on both Pythons. The dependency-audit step was the only failure; it now audits the runtime
-lockfile with eight documented waivers and has not yet gone green until it runs on GitHub. Any run against a real local
+lockfile with eight documented waivers and passes on both Pythons in CI. The secret-scan step after it has not yet gone
+green (cause unconfirmed; it now reports findings by file and line). Any run against a real local
 model server has not been executed yet (release gate).
