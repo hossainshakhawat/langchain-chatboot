@@ -59,6 +59,7 @@ markers = [
 filterwarnings = [
   "error::pytest.PytestUnraisableExceptionWarning",
   "ignore:legacy embedding function config:DeprecationWarning",  # chromadb 1.5.9 internals, on .configuration reads
+  "ignore:coroutine 'arun_with_retry' was never awaited:RuntimeWarning",  # langgraph 1.3.6: queued Send tasks dropped on cancel
 ]
 
 [tool.coverage.run]

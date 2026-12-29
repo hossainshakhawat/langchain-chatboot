@@ -44,6 +44,8 @@ class UsageTracker:
             raise BudgetExceeded({"max_tokens_per_request": self.max_tokens, "used": self.total_tokens()})
 
     def record(self, role: str, result: object, est_tokens: int = 0) -> None:
+        if isinstance(result, dict) and "raw" in result:  # structured output with include_raw
+            result = result["raw"]
         meta = getattr(result, "usage_metadata", None)
         if meta:
             tokens_in = int(meta.get("input_tokens", 0))

@@ -11,6 +11,11 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from langchain_core.embeddings import Embeddings
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.messages import AIMessage, BaseMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
+from langchain_core.runnables import Runnable, RunnableLambda
+from pydantic import ConfigDict, Field
 
 from agentic_rag.config.schema import AppConfig
 from agentic_rag.types import Chunk, Scalar, ScoredChunk
@@ -197,3 +202,93 @@ class InMemoryStore:
 
     def reset(self) -> None:
         self.rows.clear()
+
+
+class InstrumentedStore:
+    """Wraps a store and records the peak number of concurrent ``search`` calls (counted at entry and exit)."""
+
+    def __init__(self, inner: Any, delay_s: float = 0.0) -> None:
+        self.inner = inner
+        self.delay_s = delay_s
+        self.current = 0
+        self.peak = 0
+        self.searches: list[dict[str, Any]] = []
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.inner, name)
+
+    async def search(
+        self, vector: Sequence[float], *, k: int, filter: Mapping[str, Scalar] | None = None
+    ) -> list[ScoredChunk]:
+        self.current += 1
+        self.peak = max(self.peak, self.current)
+        self.searches.append({"k": k, "filter": dict(filter) if filter else None})
+        try:
+            if self.delay_s:
+                await asyncio.sleep(self.delay_s)
+            return await self.inner.search(vector, k=k, filter=filter)  # type: ignore[no-any-return]
+        finally:
+            self.current -= 1
+
+
+class ScriptedChatModel(BaseChatModel):
+    """A chat model driven by queues. ``with_structured_output`` pops ``structured`` (the stock fake raises, S4).
+
+    ``script`` items: ``str`` -> an AIMessage, ``AIMessage``, or an exception to raise.
+    ``structured`` items: a pydantic object (parsed), a ``str`` (unparseable raw text), or an exception.
+    """
+
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+    script: list[Any] = Field(default_factory=list)
+    structured: list[Any] = Field(default_factory=list)
+    default_reply: str = "An answer from the sources [1]."
+    delay_s: float = 0.0
+    on_call: Any = None  # called (no args) at the start of every call: lets a test advance a FakeClock
+    prompts: list[list[Any]] = Field(default_factory=list)
+    structured_prompts: list[list[Any]] = Field(default_factory=list)
+
+    @property
+    def call_count(self) -> int:
+        return len(self.prompts) + len(self.structured_prompts)
+
+    @property
+    def _llm_type(self) -> str:
+        return "scripted-chat"
+
+    def _next(self) -> AIMessage:
+        item = self.script.pop(0) if self.script else self.default_reply
+        if isinstance(item, BaseException):
+            raise item
+        return item if isinstance(item, AIMessage) else AIMessage(content=str(item))
+
+    def _generate(self, messages: list[BaseMessage], stop: list[str] | None = None, run_manager: Any = None, **kw: Any) -> ChatResult:
+        self.prompts.append(list(messages))
+        return ChatResult(generations=[ChatGeneration(message=self._next())])
+
+    async def _agenerate(self, messages: list[BaseMessage], stop: list[str] | None = None, run_manager: Any = None, **kw: Any) -> ChatResult:
+        self.prompts.append(list(messages))
+        if self.on_call:
+            self.on_call()
+        if self.delay_s:
+            await asyncio.sleep(self.delay_s)
+        return ChatResult(generations=[ChatGeneration(message=self._next())])
+
+    def with_structured_output(self, schema: Any, *, include_raw: bool = False, **kwargs: Any) -> Runnable[Any, Any]:
+        async def run(messages: Any) -> Any:
+            self.structured_prompts.append(list(messages) if isinstance(messages, list) else [messages])
+            if self.on_call:
+                self.on_call()
+            if self.delay_s:
+                await asyncio.sleep(self.delay_s)
+            item = self.structured.pop(0) if self.structured else None
+            if isinstance(item, BaseException):
+                raise item
+            if item is None or isinstance(item, str):
+                raw = AIMessage(content=item or "")
+                if include_raw:
+                    return {"raw": raw, "parsed": None, "parsing_error": ValueError("unparseable")}
+                raise ValueError("unparseable structured output")
+            raw = AIMessage(content=item.model_dump_json())
+            return {"raw": raw, "parsed": item, "parsing_error": None} if include_raw else item
+
+        return RunnableLambda(run)

@@ -61,5 +61,6 @@ class RagState(TypedDict, total=False):
     round: int
     context: list[RetrievedChunk]
     all_agents_failed: bool
+    plan_degraded: bool
     sub_questions_history: Annotated[list[str], operator.add]
     agent_results: Annotated[list[AgentResult], operator.add]
