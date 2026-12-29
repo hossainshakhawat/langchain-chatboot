@@ -38,15 +38,6 @@ PLAN_NAMES = {
 }  # fmt: skip
 
 PENDING: set[str] = {
-    # M1.12
-    "api_health_ok", "api_query_returns_query_result", "api_ingest_under_allowed_roots",
-    "api_error_shape_and_status_mapping", "api_allows_loopback_host_with_port", "api_second_concurrent_query_returns_busy",
-    "api_serve_runs_single_worker", "cli_refuses_while_serve_lock_held", "serve_lock_released_on_exit",
-    "stale_serve_lock_is_ignored", "api_ingest_path_outside_allowed_roots_403", "api_busy_returns_409",
-    "api_rejects_foreign_host_header", "api_rejects_foreign_origin", "api_token_required_when_set",
-    "api_non_ascii_token_gives_401", "api_nonloopback_bind_without_token_refused",
-    "api_nonloopback_bind_warns_cleartext", "api_rejects_unknown_fields", "api_ingest_rejects_reset_field",
-    "api_docs_and_openapi_disabled", "api_ingest_rejects_url_scheme_paths",
     # M1.13
     "netns_blocks_non_loopback_connect",
 }  # fmt: skip

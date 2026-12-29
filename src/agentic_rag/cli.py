@@ -20,6 +20,7 @@ from agentic_rag.config.schema import AppConfig
 from agentic_rag.errors import RagError
 from agentic_rag.ingestion.loaders.base import Source
 from agentic_rag.observability.logging import configure_logging
+from agentic_rag.store.lock import ServeLock, check_not_locked
 from agentic_rag.types import ChunkingOverrides, QueryResult
 
 USAGE_CODES = frozenset(
@@ -68,10 +69,12 @@ def guarded(ctx: typer.Context, fn: Callable[[], T]) -> T:
         fail(settings, error)
 
 
-def startup(settings: Settings) -> AppConfig:
+def startup(settings: Settings, *, check_lock: bool = False) -> AppConfig:
     configure_logging(stream=sys.stderr)  # before load_config: it logs, and stdout must stay clean
     cfg = load_config(settings.config)
     configure_logging(level=cfg.app.log_level, fmt=cfg.app.log_format, stream=sys.stderr)
+    if check_lock:
+        check_not_locked(cfg.app.data_dir)  # embedded Chroma is single-process: a running `rag serve` owns it
     return cfg
 
 
@@ -141,7 +144,7 @@ def ingest(
     settings: Settings = ctx.obj
 
     def run() -> int:
-        cfg = startup(settings)
+        cfg = startup(settings, check_lock=True)
         rag = RagApp.build(cfg, allow_mismatch=reset)
         sources = build_sources(
             paths or [],
@@ -199,7 +202,7 @@ def query(
     settings: Settings = ctx.obj
 
     def run() -> QueryResult:
-        cfg = startup(settings)
+        cfg = startup(settings, check_lock=True)
         filters = parse_filters(filter_)
         rag = RagApp.build(cfg)
         return asyncio.run(
@@ -220,6 +223,34 @@ def query(
         typer.echo("note: excerpts only; the model did not produce an answer in time.", err=True)
     if result.degraded:
         typer.echo("note: degraded result (some steps failed, were skipped, or used a fallback).", err=True)
+
+
+# ---------------------------------------------------------------------- serve
+
+
+@app.command()
+def serve(ctx: typer.Context) -> None:
+    """Serve the HTTP wrapper on api.host:api.port (one worker; holds data_dir/.serve.lock)."""
+    settings: Settings = ctx.obj
+
+    def run() -> None:
+        try:
+            import uvicorn
+
+            from agentic_rag.api import create_app
+        except ImportError:
+            raise RagError(
+                "CONFIG_INVALID", "The HTTP API needs the optional extra: uv sync --extra api", {"extra": "api"}
+            ) from None
+        cfg = startup(settings)
+        with ServeLock(cfg.app.data_dir):  # taken before the store is opened
+            api = create_app(RagApp.build(cfg), cfg)
+            uvicorn.run(
+                api, host=cfg.api.host, port=cfg.api.port, workers=1, reload=False, server_header=False,
+                log_config=None, access_log=False,
+            )  # fmt: skip
+
+    guarded(ctx, run)
 
 
 # ---------------------------------------------------------------------- config

@@ -299,14 +299,14 @@ def test_backoff_order_validated() -> None:
         validate_runtime(make_config(agents={"retry_initial_backoff_s": 9, "retry_max_backoff_s": 1}))
 
 
-@pytest.mark.xfail(
-    reason="G7 meta-test: stays red until the consuming modules exist (xfail removed at M1.12)",
-    strict=False,
-)
 def test_every_config_field_is_referenced() -> None:
     """G7 meta-test: each config leaf name appears in src/ outside config/."""
     src = REPO / "src" / "agentic_rag"
-    corpus = "\n".join(p.read_text() for p in src.rglob("*.py") if "config" not in p.relative_to(src).parts[:1])
+    corpus = "\n".join(
+        p.read_text()
+        for p in src.rglob("*.py")
+        if "config" not in p.relative_to(src).parts[:1] or p.name == "privacy.py"  # the guard is the consumer
+    )
 
     def leaves(model: Any, prefix: str = "") -> list[str]:
         out: list[str] = []
@@ -319,7 +319,8 @@ def test_every_config_field_is_referenced() -> None:
                 out += leaves(sub, prefix + name + ".")
         return out
 
-    allowed_unreferenced = {"version"}  # schema version marker, checked by the schema itself
+    # Literal-pinned M2 hooks: M1 accepts exactly one value, so there is nothing to read until M2.2 / M2.4.
+    allowed_unreferenced = {"version", "loop.max_rewrite_rounds", "ingest.unknown_format_policy"}
     missing = [p for p in leaves(AppConfig) if p.split(".")[-1] not in corpus and p not in allowed_unreferenced]
     assert not missing, f"config fields never read by code: {missing}"
 
