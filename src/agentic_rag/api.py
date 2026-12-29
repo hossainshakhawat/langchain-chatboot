@@ -138,8 +138,13 @@ def create_app(rag: RagApp, cfg: AppConfig, *, env: Mapping[str, str] | None = N
 
     async def body_of(request: Request) -> Any:
         declared = request.headers.get("content-length")
-        if declared is not None and (not declared.isdigit() or int(declared) > MAX_BODY_BYTES):
-            raise RagError("INVALID_REQUEST", "The request body is too large.", {"max_bytes": MAX_BODY_BYTES})
+        if declared is not None:
+            try:
+                size = int(declared) if declared.isascii() and declared.isdigit() else -1
+            except ValueError:
+                size = -1
+            if not 0 <= size <= MAX_BODY_BYTES:
+                raise RagError("INVALID_REQUEST", "The Content-Length is invalid or too large.", {"max": MAX_BODY_BYTES})
         received = bytearray()
         async for part in request.stream():  # cap while streaming: a chunked body has no Content-Length
             received += part

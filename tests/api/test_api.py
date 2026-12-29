@@ -196,6 +196,27 @@ async def test_api_oversized_body_is_rejected_from_content_length_without_readin
     assert sent[0]["status"] == 400 and reads == 0
 
 
+async def test_api_non_ascii_or_garbage_content_length_is_400_not_500(tmp_path: Path) -> None:
+    """str.isdigit() accepts the superscript two (latin-1 0xB2) but int() rejects it: that used to be a 500."""
+    app, _, _ = make_app(tmp_path)
+    for value in (b"\xb2", b"-5", b"1e3", b"", b"12 34", b"0x10"):
+        sent: list[dict[str, Any]] = []
+
+        async def receive() -> dict[str, Any]:
+            return {"type": "http.request", "body": b"{}", "more_body": False}
+
+        async def send(message: dict[str, Any], _s: list[dict[str, Any]] = sent) -> None:
+            _s.append(message)
+
+        scope = {
+            "type": "http", "method": "POST", "path": "/query", "raw_path": b"/query", "query_string": b"",
+            "headers": [(b"host", b"127.0.0.1:8080"), (b"content-length", value), (b"content-type", b"application/json")],
+            "http_version": "1.1", "scheme": "http", "server": ("127.0.0.1", 8080), "client": ("127.0.0.1", 1), "root_path": "",
+        }  # fmt: skip
+        await app(scope, receive, send)
+        assert sent[0]["status"] == 400, value
+
+
 async def test_api_oversized_chunked_body_is_cut_off_while_streaming(tmp_path: Path) -> None:
     app, _, _ = make_app(tmp_path)
     reads = 0
