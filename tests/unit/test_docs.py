@@ -71,6 +71,7 @@ def test_known_limitations_and_release_gates_are_recorded() -> None:
     tech = (REPO / "docs" / "TECH_STACK.md").read_text(encoding="utf-8")
     assert "Hub-side failures cannot be validated up front" in tech
     assert "abort before any write" in tech and "per-document failures" in tech
+    assert "`details.max_bytes`" in tech
     assert "`CONFIG_INVALID`, `CONFIG_PROVIDER_NOT_SET` and `PRIVACY_VIOLATION` map to 400" in tech
     agent = (REPO / "docs" / "AGENT.md").read_text(encoding="utf-8")
     assert "so a soft-deadline synthesis always fits" not in agent

@@ -196,6 +196,37 @@ async def test_api_oversized_body_is_rejected_from_content_length_without_readin
     assert sent[0]["status"] == 400 and reads == 0
 
 
+async def test_api_body_size_errors_use_one_details_key(tmp_path: Path) -> None:
+    """QA R3 N4: the declared-length and the streaming path both report ``details.max_bytes``."""
+    import json as jsonlib
+
+    app, _, _ = make_app(tmp_path)
+
+    async def call(headers: list[tuple[bytes, bytes]]) -> dict[str, Any]:
+        sent: list[dict[str, Any]] = []
+
+        async def receive() -> dict[str, Any]:
+            return {"type": "http.request", "body": b"x" * 65536, "more_body": True}
+
+        async def send(message: dict[str, Any]) -> None:
+            sent.append(message)
+
+        scope = {
+            "type": "http", "method": "POST", "path": "/query", "raw_path": b"/query", "query_string": b"",
+            "headers": [(b"host", b"127.0.0.1:8080"), (b"content-type", b"application/json"), *headers],
+            "http_version": "1.1", "scheme": "http", "server": ("127.0.0.1", 8080), "client": ("127.0.0.1", 1), "root_path": "",
+        }  # fmt: skip
+        await app(scope, receive, send)
+        assert sent[0]["status"] == 400
+        return jsonlib.loads(b"".join(m.get("body", b"") for m in sent[1:]))["error"]  # type: ignore[no-any-return]
+
+    declared = await call([(b"content-length", b"50000000")])
+    streamed = await call([])
+    malformed = await call([(b"content-length", b"\xb2")])
+    for error in (declared, streamed, malformed):
+        assert error["code"] == "INVALID_REQUEST" and error["details"] == {"max_bytes": 1_000_000}
+
+
 async def test_api_non_ascii_or_garbage_content_length_is_400_not_500(tmp_path: Path) -> None:
     """str.isdigit() accepts the superscript two (latin-1 0xB2) but int() rejects it: that used to be a 500."""
     app, _, _ = make_app(tmp_path)
