@@ -1,0 +1,205 @@
+"""The ``rag`` command line: ingest, query, config, serve. Exit codes: 0 ok, 2 usage/config/privacy, 3 ingest finished
+with failures, 4 runtime error."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import sys
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, NoReturn, TypeVar
+
+import typer
+import yaml
+
+from agentic_rag.app import RagApp
+from agentic_rag.config import load_config, validate_runtime
+from agentic_rag.config.schema import AppConfig
+from agentic_rag.errors import RagError
+from agentic_rag.ingestion.loaders.base import Source
+from agentic_rag.observability.logging import configure_logging
+from agentic_rag.types import ChunkingOverrides
+
+USAGE_CODES = frozenset(
+    {
+        "INVALID_REQUEST",
+        "CONFIG_INVALID",
+        "CONFIG_PROVIDER_NOT_SET",
+        "PRIVACY_VIOLATION",
+        "PATH_NOT_ALLOWED",
+        "NOT_FOUND",
+        "RUN_LIMIT_EXCEEDED",
+        "UNSUPPORTED_FORMAT",
+        "HF_DATASET_INVALID",
+    }
+)
+T = TypeVar("T")
+
+app = typer.Typer(no_args_is_help=True, add_completion=False, help="Local-only agentic RAG over a private corpus.")
+config_app = typer.Typer(no_args_is_help=True, help="Show or validate the configuration.")
+app.add_typer(config_app, name="config")
+
+
+@dataclass
+class Settings:
+    config: Path | None
+    json_mode: bool
+
+
+def exit_code_for(error: RagError) -> int:
+    return 2 if error.code in USAGE_CODES else 4
+
+
+def fail(settings: Settings, error: RagError) -> NoReturn:
+    if settings.json_mode:
+        typer.echo(json.dumps(error.payload()), err=True)
+    else:
+        typer.echo(f"error: {error.code}: {error.message}", err=True)
+    raise typer.Exit(exit_code_for(error))
+
+
+def guarded(ctx: typer.Context, fn: Callable[[], T]) -> T:
+    settings: Settings = ctx.obj
+    try:
+        return fn()
+    except RagError as error:
+        fail(settings, error)
+
+
+def startup(settings: Settings) -> AppConfig:
+    configure_logging(stream=sys.stderr)  # before load_config: it logs, and stdout must stay clean
+    cfg = load_config(settings.config)
+    configure_logging(level=cfg.app.log_level, fmt=cfg.app.log_format, stream=sys.stderr)
+    return cfg
+
+
+@app.callback()
+def main(
+    ctx: typer.Context,
+    config: Path | None = typer.Option(None, "--config", help="Config file (default $RAG_CONFIG, then config/config.yaml)."),
+    json_mode: bool = typer.Option(False, "--json", help="Machine-readable output; errors as JSON on stderr."),
+) -> None:
+    ctx.obj = Settings(config=config, json_mode=json_mode)
+
+
+# ---------------------------------------------------------------------- sources
+
+
+def build_sources(
+    paths: Sequence[Path],
+    *,
+    hf: str | None,
+    hf_split: str | None = None,
+    hf_config: str | None = None,
+    hf_revision: str | None = None,
+    hf_text_fields: Sequence[str] | None = None,
+    hf_limit: int | None = None,
+    loader: str | None = None,
+) -> list[Source]:
+    """A path named on the command line is trusted: its resolved directory is the trusted root."""
+    sources: list[Source] = []
+    for path in paths:
+        resolved = path.resolve()
+        trusted = resolved if resolved.is_dir() else resolved.parent
+        sources.append(Source(kind="path", uri=str(path), path=path, loader=loader, trusted_root=trusted))
+    if hf:
+        options: dict[str, Any] = {}
+        for key, value in (
+            ("split", hf_split),
+            ("config_name", hf_config),
+            ("revision", hf_revision),
+            ("max_rows", hf_limit),
+        ):
+            if value is not None:
+                options[key] = value
+        if hf_text_fields:
+            options["text_fields"] = list(hf_text_fields)
+        sources.append(Source(kind="huggingface", uri=hf, options=options))
+    return sources
+
+
+# ---------------------------------------------------------------------- ingest
+
+
+@app.command()
+def ingest(
+    ctx: typer.Context,
+    paths: list[Path] = typer.Argument(None, help="Files or directories to ingest (default: ingest.allowed_roots)."),
+    hf: str | None = typer.Option(None, "--hf", help="Hugging Face dataset id ORG/NAME."),
+    hf_split: str | None = typer.Option(None, "--hf-split"),
+    hf_config: str | None = typer.Option(None, "--hf-config"),
+    hf_revision: str | None = typer.Option(None, "--hf-revision"),
+    hf_text_field: list[str] = typer.Option([], "--hf-text-field"),
+    hf_limit: int | None = typer.Option(None, "--hf-limit", help="Maximum rows to ingest."),
+    loader: str | None = typer.Option(None, "--loader", help="Force a loader by name."),
+    chunk_size: int | None = typer.Option(None, "--chunk-size"),
+    chunk_overlap: int | None = typer.Option(None, "--chunk-overlap"),
+    reset: bool = typer.Option(False, "--reset", help="Drop and recreate the collection first."),
+) -> None:
+    settings: Settings = ctx.obj
+
+    def run() -> int:
+        cfg = startup(settings)
+        rag = RagApp.build(cfg, allow_mismatch=reset)
+        sources = build_sources(
+            paths or [],
+            hf=hf,
+            hf_split=hf_split,
+            hf_config=hf_config,
+            hf_revision=hf_revision,
+            hf_text_fields=hf_text_field,
+            hf_limit=hf_limit,
+            loader=loader,
+        )
+        overrides = ChunkingOverrides(chunk_size=chunk_size, chunk_overlap=chunk_overlap)
+        report = asyncio.run(rag.ingest(sources, chunking=overrides, reset=reset))
+        if settings.json_mode:
+            typer.echo(report.model_dump_json())
+        else:
+            typer.echo(
+                f"{report.documents_ingested} ingested, {report.documents_skipped} unchanged, "
+                f"{len(report.failures)} failed; {report.chunks_upserted} chunks written, "
+                f"{report.chunks_deleted} stale removed"
+            )
+            for failure in report.failures:
+                typer.echo(f"  failed: {failure.source_uri}: {failure.error.code}: {failure.error.message}", err=True)
+        return 3 if report.failures else 0
+
+    code = guarded(ctx, run)
+    if code:
+        raise typer.Exit(code)
+
+
+# ---------------------------------------------------------------------- config
+
+
+@config_app.command("show")
+def config_show(ctx: typer.Context) -> None:
+    """Print the effective configuration (secrets are env-only, so none is printed)."""
+    settings: Settings = ctx.obj
+    cfg = guarded(ctx, lambda: startup(settings))
+    data = cfg.model_dump(mode="json")
+    typer.echo(json.dumps(data, indent=2) if settings.json_mode else yaml.safe_dump(data, sort_keys=False))
+
+
+@config_app.command("validate")
+def config_validate(ctx: typer.Context) -> None:
+    """Load the config, apply the privacy guard and run the startup checks (exit 0 or 2)."""
+    settings: Settings = ctx.obj
+
+    def run() -> list[str]:
+        return validate_runtime(startup(settings))
+
+    warnings = guarded(ctx, run)
+    if settings.json_mode:
+        typer.echo(json.dumps({"ok": True, "warnings": warnings}))
+    else:
+        typer.echo("ok")
+        for warning in warnings:
+            typer.echo(f"warning: {warning}", err=True)
+
+
+if __name__ == "__main__":
+    app()

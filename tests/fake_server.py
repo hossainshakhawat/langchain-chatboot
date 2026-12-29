@@ -9,16 +9,27 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import TracebackType
 from typing import Any
 
+from tests.fakes import word_vector
+
 Responder = Callable[[str, bytes], tuple[int, dict[str, str], bytes]]
 
 
 def embeddings_responder(path: str, body: bytes) -> tuple[int, dict[str, str], bytes]:
+    """Ollama ``/api/embed`` and OpenAI ``/v1/embeddings``: deterministic bag-of-words vectors per input text."""
     headers = {"Content-Type": "application/json"}
+    try:
+        payload = json.loads(body or b"{}")
+    except ValueError:
+        payload = {}
+    raw = payload.get("input", "")
+    texts = [raw] if isinstance(raw, str) else [str(t) for t in raw]
+    vectors = [word_vector(t) for t in texts]
     if path.endswith("/api/embed"):
-        return 200, headers, json.dumps({"model": "m", "embeddings": [[0.1, 0.2, 0.3]]}).encode()
+        return 200, headers, json.dumps({"model": "m", "embeddings": vectors}).encode()
     if path.endswith("/embeddings"):
-        data = {"object": "list", "model": "m", "data": [{"object": "embedding", "index": 0, "embedding": [0.1, 0.2]}]}
-        return 200, headers, json.dumps({**data, "usage": {"prompt_tokens": 1, "total_tokens": 1}}).encode()
+        data = [{"object": "embedding", "index": i, "embedding": v} for i, v in enumerate(vectors)]
+        reply = {"object": "list", "model": "m", "data": data, "usage": {"prompt_tokens": 1, "total_tokens": 1}}
+        return 200, headers, json.dumps(reply).encode()
     return 404, headers, b"{}"
 
 

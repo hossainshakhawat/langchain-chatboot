@@ -4,9 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import hashlib
 import math
+import re
 from collections.abc import Mapping, Sequence
 from typing import Any
+
+from langchain_core.embeddings import Embeddings
 
 from agentic_rag.config.schema import AppConfig
 from agentic_rag.types import Chunk, Scalar, ScoredChunk
@@ -57,6 +61,93 @@ async def sleep_forever() -> None:
 
 def as_list(vector: Sequence[float]) -> list[float]:
     return [float(x) for x in vector]
+
+
+def word_vector(text: str, dim: int = 64) -> list[float]:
+    """Deterministic bag-of-words hashing vector: texts sharing words are close (cosine), unlike random fakes."""
+    vec = [0.0] * dim
+    for token in re.findall(r"[a-z0-9]+", text.lower()):
+        vec[int(hashlib.md5(token.encode()).hexdigest(), 16) % dim] += 1.0  # noqa: S324 - not security
+    norm = math.sqrt(sum(x * x for x in vec))
+    if norm == 0.0:
+        vec[0], norm = 1.0, 1.0
+    return [x / norm for x in vec]
+
+
+class CountingEmbeddings(Embeddings):
+    """Deterministic embeddings that record every call (batch sizes and texts). ``fail`` scripts exceptions."""
+
+    def __init__(self, dim: int = 64) -> None:
+        self.dim = dim
+        self.document_calls: list[int] = []
+        self.query_calls: list[str] = []
+        self.texts: list[str] = []
+        self.fail: list[BaseException] = []  # popped one per call, raised before any work
+
+    @property
+    def calls(self) -> int:
+        return len(self.document_calls) + len(self.query_calls)
+
+    def _maybe_fail(self) -> None:
+        if self.fail:
+            raise self.fail.pop(0)
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        self._maybe_fail()
+        self.document_calls.append(len(texts))
+        self.texts.extend(texts)
+        return [word_vector(t, self.dim) for t in texts]
+
+    def embed_query(self, text: str) -> list[float]:
+        self._maybe_fail()
+        self.query_calls.append(text)
+        return word_vector(text, self.dim)
+
+    async def aembed_documents(self, texts: list[str]) -> list[list[float]]:
+        return self.embed_documents(texts)
+
+    async def aembed_query(self, text: str) -> list[float]:
+        return self.embed_query(text)
+
+
+class FlakyStore:
+    """Wraps a store; ``fail_on`` names methods that raise once (a simulated crash) before delegating."""
+
+    def __init__(self, inner: Any, fail_on: Sequence[str] = ()) -> None:
+        self.inner = inner
+        self.fail_on = list(fail_on)
+
+    def _check(self, name: str) -> None:
+        if name in self.fail_on:
+            self.fail_on.remove(name)
+            raise RuntimeError(f"simulated crash in {name}")
+
+    def upsert(self, chunks: Sequence[Chunk], vectors: Sequence[Sequence[float]]) -> None:
+        self._check("upsert")
+        self.inner.upsert(chunks, vectors)
+
+    def delete(self, chunk_ids: Sequence[str]) -> None:
+        self._check("delete")
+        self.inner.delete(chunk_ids)
+
+    def existing_ids(self, chunk_ids: Sequence[str]) -> set[str]:
+        return self.inner.existing_ids(chunk_ids)  # type: ignore[no-any-return]
+
+    def ids_for_doc(self, doc_id: str) -> set[str]:
+        return self.inner.ids_for_doc(doc_id)  # type: ignore[no-any-return]
+
+    async def search(self, vector: Sequence[float], *, k: int, filter: Mapping[str, Scalar] | None = None) -> list[ScoredChunk]:
+        self._check("search")
+        return await self.inner.search(vector, k=k, filter=filter)  # type: ignore[no-any-return]
+
+    def count(self) -> int:
+        return self.inner.count()  # type: ignore[no-any-return]
+
+    def space(self) -> str:
+        return self.inner.space()  # type: ignore[no-any-return]
+
+    def reset(self) -> None:
+        self.inner.reset()
 
 
 class InMemoryStore:

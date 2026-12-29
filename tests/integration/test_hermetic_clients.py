@@ -9,7 +9,7 @@ from agentic_rag.errors import RagError
 from agentic_rag.llm import build_embeddings
 from agentic_rag.runtime import error_info
 from tests.fake_server import FakeServer, redirecting_to
-from tests.fakes import make_config
+from tests.fakes import make_config, word_vector
 
 
 def ollama_cfg(url: str) -> object:
@@ -24,14 +24,14 @@ def openai_cfg(url: str) -> object:
 async def test_ollama_embeddings_reach_the_fake_server() -> None:
     with FakeServer() as server:
         vector = await build_embeddings(ollama_cfg(server.url)).aembed_query("hello")  # type: ignore[arg-type]
-    assert vector == [0.1, 0.2, 0.3]
+    assert vector == pytest.approx(word_vector("hello"))
     assert server.requests == ["/api/embed"]
 
 
 async def test_openai_compatible_embeddings_reach_the_fake_server() -> None:
     with FakeServer() as server:
         vector = await build_embeddings(openai_cfg(server.url)).aembed_query("hello")  # type: ignore[arg-type]
-    assert vector == [0.1, 0.2]
+    assert vector == pytest.approx(word_vector("hello"))
     assert server.requests == ["/v1/embeddings"]
 
 
