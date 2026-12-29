@@ -1,0 +1,71 @@
+"""A loopback HTTP server standing in for a local model server (Ollama and OpenAI-compatible shapes)."""
+
+from __future__ import annotations
+
+import json
+import threading
+from collections.abc import Callable
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import TracebackType
+from typing import Any
+
+Responder = Callable[[str, bytes], tuple[int, dict[str, str], bytes]]
+
+
+def embeddings_responder(path: str, body: bytes) -> tuple[int, dict[str, str], bytes]:
+    headers = {"Content-Type": "application/json"}
+    if path.endswith("/api/embed"):
+        return 200, headers, json.dumps({"model": "m", "embeddings": [[0.1, 0.2, 0.3]]}).encode()
+    if path.endswith("/embeddings"):
+        data = {"object": "list", "model": "m", "data": [{"object": "embedding", "index": 0, "embedding": [0.1, 0.2]}]}
+        return 200, headers, json.dumps({**data, "usage": {"prompt_tokens": 1, "total_tokens": 1}}).encode()
+    return 404, headers, b"{}"
+
+
+class FakeServer:
+    """Records every request path; ``responder`` decides the answer. Use as a context manager."""
+
+    def __init__(self, responder: Responder = embeddings_responder) -> None:
+        self.requests: list[str] = []
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def _serve(self) -> None:
+                length = int(self.headers.get("Content-Length") or 0)
+                body = self.rfile.read(length) if length else b""
+                outer.requests.append(self.path)
+                status, headers, payload = responder(self.path, body)
+                self.send_response(status)
+                for key, value in headers.items():
+                    self.send_header(key, value)
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+            do_GET = do_POST = _serve  # noqa: N815
+
+            def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+                return
+
+        self._httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.port = self._httpd.server_address[1]
+        self.url = f"http://127.0.0.1:{self.port}"
+        self._thread = threading.Thread(target=self._httpd.serve_forever, daemon=True)
+
+    def __enter__(self) -> FakeServer:
+        self._thread.start()
+        return self
+
+    def __exit__(
+        self, et: type[BaseException] | None, ev: BaseException | None, tb: TracebackType | None
+    ) -> None:
+        self._httpd.shutdown()
+        self._httpd.server_close()
+        self._thread.join(timeout=5)
+
+
+def redirecting_to(target_url: str) -> Responder:
+    def respond(path: str, body: bytes) -> tuple[int, dict[str, str], bytes]:
+        return 307, {"Location": f"{target_url}{path}"}, b""
+
+    return respond

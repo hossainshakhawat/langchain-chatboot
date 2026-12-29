@@ -15,7 +15,7 @@ from pydantic import ValidationError
 
 from agentic_rag.config.privacy import enforce_privacy, set_telemetry_env
 from agentic_rag.config.rules import check_rules
-from agentic_rag.config.schema import CHAT_PROVIDERS, EMBEDDING_PROVIDERS, AppConfig
+from agentic_rag.config.schema import CHAT_PROVIDERS, EMBEDDING_PROVIDERS, AppConfig, validation_error
 from agentic_rag.errors import RagError
 
 ENV_PREFIX = "RAG_"
@@ -24,15 +24,6 @@ SECRET_KEY = re.compile(r"^(.+_)?(api_?key|secret|password|passwd|token|access_k
 SECRET_VALUE = re.compile(r"^(sk-|hf_|ghp_|xox[bp]-)[A-Za-z0-9_-]{16,}$")
 
 log = structlog.get_logger("agentic_rag.config")
-
-
-def validation_error(exc: ValidationError, *, prefix: str = "") -> RagError:
-    """Turn the first pydantic error into ``CONFIG_INVALID``; the offending value is never echoed."""
-    first = exc.errors(include_input=False, include_url=False)[0]
-    field = ".".join(str(p) for p in first["loc"])
-    if prefix:
-        field = f"{prefix}.{field}" if field else prefix
-    return RagError("CONFIG_INVALID", f"Invalid configuration at {field}: {first['msg']}", {"field": field})
 
 
 def deep_merge(base: dict[str, Any], extra: Mapping[str, Any]) -> dict[str, Any]:

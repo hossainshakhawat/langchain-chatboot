@@ -8,15 +8,18 @@ from __future__ import annotations
 import ipaddress
 import os
 import re
-from typing import Literal
+from collections.abc import Mapping
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 import structlog
+from pydantic import ValidationError
 
 from agentic_rag.config.schema import (
     AppConfig,
     ModelSpec,
     PrivacyConfig,
+    validation_error,
 )
 from agentic_rag.errors import RagError
 
@@ -151,14 +154,21 @@ def check_endpoint(spec: ModelSpec, privacy: PrivacyConfig, *, field: str | None
     return _check_url(spec.base_url, privacy, field and f"{field}.base_url")
 
 
-def role_spec(cfg: AppConfig, role: Literal["dispatcher", "synthesizer"]) -> ModelSpec:
-    """The effective chat spec for a role: ``models.chat`` with the role's overrides on top."""
+def role_spec(
+    cfg: AppConfig, role: Literal["dispatcher", "synthesizer"], extra: Mapping[str, Any] | None = None
+) -> ModelSpec:
+    """The effective chat spec for a role: ``models.chat``, the role's overrides, then ``extra`` (per query)."""
     override = getattr(cfg.models.roles, role)
     data = cfg.models.chat.model_dump()
     for key, value in override.model_dump().items():
         if value is not None:
             data[key] = value
-    return ModelSpec.model_validate(data)
+    if extra:
+        data.update({k: v for k, v in extra.items() if v is not None})
+    try:
+        return ModelSpec.model_validate(data)
+    except ValidationError as exc:
+        raise validation_error(exc, prefix=f"models.roles.{role}") from None
 
 
 def tracing_enabled_value(value: str | None) -> bool:

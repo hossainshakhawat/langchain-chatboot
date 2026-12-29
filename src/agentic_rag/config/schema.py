@@ -5,8 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import Field, ValidationInfo, field_validator
+from pydantic import Field, ValidationError, ValidationInfo, field_validator
 
+from agentic_rag.errors import RagError
 from agentic_rag.types import Model, Scalar
 
 Count = Annotated[int, Field(ge=1, le=16)]
@@ -14,6 +15,15 @@ COLLECTION_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._-]{1,510}[A-Za-z0-9]$"
 
 CHAT_PROVIDERS = ("ollama", "openai_compatible")
 EMBEDDING_PROVIDERS = ("ollama", "openai_compatible", "huggingface_local")
+
+
+def validation_error(exc: ValidationError, *, prefix: str = "") -> RagError:
+    """Turn the first pydantic error into ``CONFIG_INVALID``; the offending value is never echoed."""
+    first = exc.errors(include_input=False, include_url=False)[0]
+    field = ".".join(str(p) for p in first["loc"])
+    if prefix:
+        field = f"{prefix}.{field}" if field else prefix
+    return RagError("CONFIG_INVALID", f"Invalid configuration at {field}: {first['msg']}", {"field": field})
 
 
 class AppSection(Model):

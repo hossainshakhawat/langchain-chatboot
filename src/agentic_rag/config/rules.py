@@ -8,7 +8,7 @@ import math
 import os
 from pathlib import Path
 
-from agentic_rag.config.schema import AppConfig, ChunkingConfig
+from agentic_rag.config.schema import AppConfig, ChunkingConfig, validation_error
 from agentic_rag.errors import RagError
 from agentic_rag.types import ChunkingOverrides
 
@@ -53,8 +53,6 @@ def check_rules(cfg: AppConfig) -> None:
 def effective_chunking(cfg: AppConfig, run: ChunkingOverrides | None = None) -> ChunkingConfig:
     """Per-run values over the base config, re-validated after merging."""
     from pydantic import ValidationError
-
-    from agentic_rag.config.loading import validation_error
 
     data = cfg.chunking.model_dump()
     if run is not None:

@@ -8,6 +8,7 @@ import socket
 from collections.abc import Iterator
 
 import pytest
+import structlog
 
 _REAL = {
     "connect": socket.socket.connect,
@@ -91,6 +92,13 @@ def restore_environ() -> Iterator[None]:
     yield
     os.environ.clear()
     os.environ.update(saved)
+
+
+@pytest.fixture(autouse=True)
+def reset_structlog() -> Iterator[None]:
+    """Tests that configure logging must not leak a closed stream into later tests."""
+    yield
+    structlog.reset_defaults()
 
 
 @pytest.fixture(autouse=True)
