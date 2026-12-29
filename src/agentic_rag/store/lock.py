@@ -18,7 +18,7 @@ LOCK_NAME = ".serve.lock"
 def _locked_error(path: Path) -> RagError:
     return RagError(
         "DATA_DIR_LOCKED",
-        "Another `rag serve` holds this data_dir; stop it before running this command.",
+        "Another `rag serve` or `rag ingest` holds this data_dir; wait for it to finish or stop it.",
         {"lock": str(path)},
     )
 

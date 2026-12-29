@@ -19,6 +19,7 @@ from agentic_rag.config import load_config, validate_runtime
 from agentic_rag.config.schema import AppConfig
 from agentic_rag.errors import RagError
 from agentic_rag.ingestion.loaders.base import Source
+from agentic_rag.ingestion.security import ensure_data_dir
 from agentic_rag.observability.logging import configure_logging
 from agentic_rag.store.lock import ServeLock, check_not_locked
 from agentic_rag.types import ChunkingOverrides, QueryResult
@@ -146,7 +147,14 @@ def ingest(
     settings: Settings = ctx.obj
 
     def run() -> int:
-        cfg = startup(settings, check_lock=True)
+        cfg = startup(settings)
+        ensure_data_dir(cfg.app.data_dir)  # mode 0700 on creation, before the lock file is put into it
+        # The same exclusive flock `rag serve` takes, held for the whole run: a concurrent `rag serve`, `rag ingest`
+        # or `rag query` gets DATA_DIR_LOCKED. The context manager releases it on every exit path.
+        with ServeLock(cfg.app.data_dir):
+            return _ingest_locked(cfg)
+
+    def _ingest_locked(cfg: AppConfig) -> int:
         rag = RagApp.build(cfg, allow_mismatch=reset)
         sources = build_sources(
             paths or [],
