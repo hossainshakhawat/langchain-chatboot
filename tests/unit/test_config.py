@@ -341,6 +341,20 @@ def test_empty_rag_env_value_is_not_reported_as_invalid_json(tmp_path: Path) -> 
         env_overrides({"RAG_INGEST__ALLOWED_ROOTS": "[oops"})
 
 
+def test_max_retries_rejects_floats_and_booleans_that_equal_zero(tmp_path: Path) -> None:
+    """QA R4 N9: Literal[0] accepted 0.0 and false in lax mode, so the pin was only half a pin."""
+    for bad in (0.0, False, True, 1, 0.5):
+        for override, field in (
+            ({"models": {"chat": {"max_retries": bad}}}, "models.chat.max_retries"),
+            ({"models": {"embeddings": {"max_retries": bad}}}, "models.embeddings.max_retries"),
+            ({"models": {"roles": {"dispatcher": {"max_retries": bad}}}}, "models.roles.dispatcher.max_retries"),
+        ):
+            with expect("CONFIG_INVALID", field):
+                load_config(write_yaml(tmp_path, config_dict(**override)))
+    ok = load_config(write_yaml(tmp_path, config_dict(models={"chat": {"max_retries": 0}})))
+    assert ok.models.chat.max_retries == 0 and type(ok.models.chat.max_retries) is int
+
+
 def test_chat_and_role_max_retries_are_pinned_to_zero_like_embeddings(tmp_path: Path) -> None:
     """PR2 review 10: the client builders hardcode max_retries=0, so a non-zero value would silently do nothing."""
     for override, field in (

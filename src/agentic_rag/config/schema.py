@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import Field, ValidationError, ValidationInfo, field_validator
+from pydantic import BeforeValidator, Field, ValidationError, ValidationInfo, field_validator
 
 from agentic_rag.errors import RagError
 from agentic_rag.types import Model, Scalar
@@ -51,6 +51,17 @@ class PrivacyConfig(Model):
     offline: bool = False
 
 
+def _reject_bool_and_float(value: object) -> object:
+    """``Literal[0]`` accepts ``0.0`` and ``False`` in lax mode; only a real int (or the string an env override
+    carries) may pass through to the literal check."""
+    if isinstance(value, bool | float):
+        raise ValueError("max_retries must be the integer 0")
+    return value
+
+
+ZeroRetries = Annotated[Literal[0], BeforeValidator(_reject_bool_and_float)]
+
+
 class ModelSpec(Model):
     """One model endpoint. ``provider`` is a free string so the guard can reject unknown names."""
 
@@ -60,13 +71,13 @@ class ModelSpec(Model):
     api_key_env: str | None = None  # NAME of an env var; the key itself is never in config
     temperature: float = 0.0
     timeout_s: float = Field(default=120.0, gt=0)
-    max_retries: Literal[0] = 0  # retries belong to run_with_policy; the client builders hardcode 0
+    max_retries: ZeroRetries = 0  # retries belong to run_with_policy; the client builders hardcode 0
     max_tokens: int | None = Field(default=None, gt=0)
 
 
 class EmbeddingSpec(ModelSpec):
     timeout_s: float = Field(default=30.0, gt=0)
-    max_retries: Literal[0] = 0  # retries belong to run_with_policy
+    max_retries: ZeroRetries = 0  # retries belong to run_with_policy
 
 
 class RoleOverride(Model):
@@ -79,7 +90,7 @@ class RoleOverride(Model):
     temperature: float | None = None
     timeout_s: float = Field(default=120.0, gt=0)
     max_tokens: int | None = Field(default=None, gt=0)
-    max_retries: Literal[0] | None = None  # pinned like ModelSpec: retries are ours (run_with_policy)
+    max_retries: ZeroRetries | None = None  # pinned like ModelSpec: retries are ours (run_with_policy)
 
 
 def _dispatcher_role() -> RoleOverride:
