@@ -10,14 +10,37 @@ import re
 from collections.abc import Iterable
 from pathlib import Path
 
+import structlog
+
 from agentic_rag.config.schema import IngestConfig
 from agentic_rag.errors import RagError
 
+log = structlog.get_logger("agentic_rag.ingestion.security")
+
 
 def ensure_data_dir(path: Path) -> Path:
-    """Create ``data_dir`` with mode 0700 (and tighten an existing one)."""
-    path.mkdir(parents=True, exist_ok=True, mode=0o700)
-    path.chmod(0o700)
+    """Create ``data_dir`` with mode 0700. An existing directory is left as it is (it may be shared): a mode that
+    others can read or write only produces a warning. Any OS failure is a typed ``CONFIG_INVALID``."""
+    try:
+        existed = path.exists()
+        path.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if not existed:
+            path.chmod(0o700)
+        elif not path.is_dir():
+            raise NotADirectoryError(str(path))
+        elif path.stat().st_mode & 0o077:
+            log.warning(
+                "data_dir_permissions_open",
+                path=str(path),
+                mode=oct(path.stat().st_mode & 0o777),
+                note="the directory holds the index and chunk text; chmod 700 it if it is not meant to be shared",
+            )
+    except (OSError, ValueError) as exc:
+        raise RagError(
+            "CONFIG_INVALID",
+            f"app.data_dir cannot be used: {type(exc).__name__}.",
+            {"field": "app.data_dir", "path": str(path), "reason": type(exc).__name__},
+        ) from None
     return path
 
 
@@ -32,19 +55,28 @@ def _under(path: Path, root: Path) -> bool:
 
 
 def resolve_under_roots(path: Path, roots: Iterable[Path]) -> Path:
-    """``resolve(strict=True)`` then require the result to sit under one of ``roots``."""
+    """Require the resolved path to sit under one of ``roots`` BEFORE looking at whether it exists.
+
+    The roots check runs on the non-strict resolve (symlinks are followed), so a path outside the roots answers
+    ``PATH_NOT_ALLOWED`` whether or not it exists (no filesystem probe). Only a path inside the roots can be
+    ``NOT_FOUND``.
+    """
     try:
-        resolved = Path(path).resolve(strict=True)
-    except FileNotFoundError:
-        raise RagError("NOT_FOUND", f"Path does not exist: {Path(path).name}", {"path": str(path)}) from None
-    except (OSError, RuntimeError, ValueError):  # ValueError: embedded NUL byte
+        loose = Path(path).resolve(strict=False)
+    except (OSError, RuntimeError, ValueError):  # ValueError: embedded NUL byte; RuntimeError: symlink loop
         raise _not_allowed("unresolvable", Path(path)) from None
     for root in roots:
         try:
-            if _under(resolved, Path(root).resolve()):
-                return resolved
-        except OSError:
+            inside = _under(loose, Path(root).resolve())
+        except (OSError, RuntimeError, ValueError):
             continue
+        if inside:
+            try:
+                return Path(path).resolve(strict=True)
+            except FileNotFoundError:
+                raise RagError("NOT_FOUND", f"Path does not exist: {Path(path).name}", {"path": str(path)}) from None
+            except (OSError, RuntimeError, ValueError):
+                raise _not_allowed("unresolvable", Path(path)) from None
     raise _not_allowed("outside allowed roots", Path(path))
 
 
@@ -120,7 +152,12 @@ def discover_files(
         if real in seen:
             return
         seen.add(real)
-        for entry in sorted(directory.iterdir(), key=lambda p: p.name):
+        try:
+            entries = sorted(directory.iterdir(), key=lambda p: p.name)
+        except OSError:  # PermissionError and friends: one unreadable directory must not abort the run
+            failures.append(_not_allowed("unreadable directory", directory))
+            return
+        for entry in entries:
             rel = entry.relative_to(base).as_posix()
             if _matches(cfg.exclude_globs, rel):
                 continue

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import stat
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -52,12 +53,76 @@ def test_data_dir_permissions_0700(tmp_path: Path) -> None:
     assert stat.S_IMODE(target.stat().st_mode) == 0o700
 
 
-def test_existing_data_dir_is_tightened_to_0700(tmp_path: Path) -> None:
+def test_existing_data_dir_is_not_chmodded_but_a_loose_mode_is_warned_about(tmp_path: Path) -> None:
+    """PR2 review 5: pointing data_dir at a shared directory must not silently change its permissions."""
+    import structlog
+
     target = tmp_path / "d"
     target.mkdir(mode=0o755)
     target.chmod(0o755)
-    ensure_data_dir(target)
-    assert stat.S_IMODE(target.stat().st_mode) == 0o700
+    with structlog.testing.capture_logs() as logs:
+        ensure_data_dir(target)
+    assert stat.S_IMODE(target.stat().st_mode) == 0o755
+    assert any(e["event"] == "data_dir_permissions_open" and e["log_level"] == "warning" for e in logs)
+    tight = tmp_path / "t"
+    tight.mkdir(mode=0o700)
+    with structlog.testing.capture_logs() as quiet:
+        ensure_data_dir(tight)
+    assert not any(e["event"] == "data_dir_permissions_open" for e in quiet)
+
+
+def test_unwritable_data_dir_is_config_invalid_not_a_traceback(tmp_path: Path) -> None:
+    blocker = tmp_path / "file"
+    blocker.write_text("x")
+    for bad in (blocker / "sub", Path("/proc/x/y")):  # parent is a file / a directory that cannot be created
+        with pytest.raises(RagError) as info:
+            ensure_data_dir(bad)
+        assert info.value.code == "CONFIG_INVALID" and info.value.details["field"] == "app.data_dir"
+
+
+def test_unreadable_subdirectory_is_a_per_path_failure_not_an_abort(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR2 review 2: iterdir() raising PermissionError used to kill the whole ingest (CLI exit 1, HTTP 500)."""
+    root = tmp_path / "root"
+    (root / "locked").mkdir(parents=True)
+    (root / "ok.txt").write_text("fine\n")
+    (root / "locked" / "hidden.txt").write_text("never read\n")
+    original = Path.iterdir
+
+    def iterdir(self: Path) -> Any:
+        if self.name == "locked":
+            raise PermissionError(13, "Permission denied", str(self))
+        return original(self)
+
+    monkeypatch.setattr(Path, "iterdir", iterdir)
+    files, failures = discover_files(root, IngestConfig(), trusted_root=root)
+    assert [f.name for f in files] == ["ok.txt"]
+    assert len(failures) == 1 and failures[0].code == "PATH_NOT_ALLOWED"
+    assert failures[0].details["reason"] == "unreadable directory"
+
+
+def test_outside_roots_answer_does_not_depend_on_existence(tmp_path: Path) -> None:
+    """PR2 review 3: 403 for an existing outside path but 404 for a missing one is a filesystem probe."""
+    root = tmp_path / "root"
+    root.mkdir()
+    existing = tmp_path / "outside.txt"
+    existing.write_text("x")
+    codes = {
+        code_of(lambda p=p: resolve_under_roots(p, [root]))  # type: ignore[misc]
+        for p in (existing, tmp_path / "nope.txt", Path("/etc/passwd"), Path("/etc/nope"), root / ".." / "nope")
+    }
+    assert codes == {"PATH_NOT_ALLOWED"}
+    assert code_of(lambda: resolve_under_roots(root / "missing.txt", [root])) == "NOT_FOUND"  # inside: reported
+
+
+def test_symlink_inside_the_root_pointing_outside_is_403_even_when_the_target_is_missing(tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    (root / "dangling").symlink_to(tmp_path / "missing-target")
+    (root / "escape").symlink_to(tmp_path)
+    assert code_of(lambda: resolve_under_roots(root / "dangling", [root])) == "PATH_NOT_ALLOWED"
+    assert code_of(lambda: resolve_under_roots(root / "escape", [root])) == "PATH_NOT_ALLOWED"
 
 
 def test_path_traversal_rejected(tmp_path: Path) -> None:
