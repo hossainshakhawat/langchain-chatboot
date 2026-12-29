@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import sqlite3
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -47,10 +48,17 @@ class ChromaChunkStore:
             )
         self.name = collection
         self.embedding_model = embedding_model
-        Path(path).mkdir(parents=True, exist_ok=True)
-        self._client = chromadb.PersistentClient(path=str(path), settings=Settings(anonymized_telemetry=False))
-        self._max_batch = max_batch or int(self._client.get_max_batch_size())
-        self._collection = self._open()
+        try:  # every place the store creates or opens files in data_dir: an OS failure is a config problem
+            Path(path).mkdir(parents=True, exist_ok=True)
+            self._client = chromadb.PersistentClient(path=str(path), settings=Settings(anonymized_telemetry=False))
+            self._max_batch = max_batch or int(self._client.get_max_batch_size())
+            self._collection = self._open()
+        except (OSError, sqlite3.Error, chromadb.errors.InternalError) as exc:  # the last is Chroma's own
+            raise RagError(
+                "CONFIG_INVALID",
+                f"The vector store directory cannot be opened or created: {type(exc).__name__}.",
+                {"field": "app.data_dir", "path": str(path), "reason": type(exc).__name__},
+            ) from None
         self._dimension: int | None = None
         if verify:
             self._verify()
