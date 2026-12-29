@@ -78,7 +78,7 @@ def startup(settings: Settings) -> AppConfig:
 @app.callback()
 def main(
     ctx: typer.Context,
-    config: Path | None = typer.Option(None, "--config", help="Config file (default $RAG_CONFIG, then config/config.yaml)."),
+    config: Path | None = typer.Option(None, "--config", help="Config file (default $RAG_CONFIG)."),
     json_mode: bool = typer.Option(False, "--json", help="Machine-readable output; errors as JSON on stderr."),
 ) -> None:
     ctx.obj = Settings(config=config, json_mode=json_mode)
