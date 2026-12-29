@@ -34,7 +34,8 @@ def test_quality_job_runs_the_documented_gates_on_both_pythons() -> None:
     text = steps_text(job)
     for needle in ("ruff check", "mypy", 'pytest -m "not live"', "--cov-fail-under=85", "pip-audit", "detect-secrets"):
         assert needle in text, needle
-    assert "--extra api" in text and "--frozen" in text
+    assert "--extra api" in text and "--extra ollama" in text and "--extra openai-compatible" in text
+    assert "--frozen" in text
 
 
 def test_offline_netns_job_runs_the_suite_without_a_network() -> None:
