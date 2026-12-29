@@ -39,7 +39,7 @@ def deep_merge(base: dict[str, Any], extra: Mapping[str, Any]) -> dict[str, Any]
 
 
 def _env_value(raw: str) -> Any:
-    if raw[:1] in "[{":  # lists and maps are JSON strings
+    if raw.startswith(("[", "{")):  # lists and maps are JSON strings; an empty value is just an empty string
         try:
             return json.loads(raw)
         except ValueError:

@@ -330,6 +330,28 @@ def test_cli_missing_config_file_is_config_invalid(tmp_path: Path) -> None:
         load_config(tmp_path / "nope.yaml")
 
 
+def test_empty_rag_env_value_is_not_reported_as_invalid_json(tmp_path: Path) -> None:
+    """PR2 review 9: ``'' in '[{'`` is True, so a set-but-empty RAG_* variable failed startup with 'not valid JSON'."""
+    from agentic_rag.config.loading import env_overrides
+
+    assert env_overrides({"RAG_APP__LOG_LEVEL": ""}) == {"app": {"log_level": ""}}
+    assert env_overrides({"RAG_AGENTS__MAX_CONCURRENT_AGENTS": "8"})["agents"]["max_concurrent_agents"] == "8"
+    assert env_overrides({"RAG_INGEST__ALLOWED_ROOTS": '["a"]'}) == {"ingest": {"allowed_roots": ["a"]}}
+    with expect("CONFIG_INVALID"):
+        env_overrides({"RAG_INGEST__ALLOWED_ROOTS": "[oops"})
+
+
+def test_chat_and_role_max_retries_are_pinned_to_zero_like_embeddings(tmp_path: Path) -> None:
+    """PR2 review 10: the client builders hardcode max_retries=0, so a non-zero value would silently do nothing."""
+    for override, field in (
+        ({"models": {"chat": {"max_retries": 3}}}, "models.chat.max_retries"),
+        ({"models": {"roles": {"synthesizer": {"max_retries": 2}}}}, "models.roles.synthesizer.max_retries"),
+    ):
+        with expect("CONFIG_INVALID", field):
+            load_config(write_yaml(tmp_path, config_dict(**override)))
+    assert make_config(models={"chat": {"max_retries": 0}}).models.chat.max_retries == 0
+
+
 def test_nul_byte_in_a_path_field_is_config_invalid_everywhere(tmp_path: Path) -> None:
     """QA R3 N3: a NUL in ingest.allowed_roots or app.data_dir used to be a ValueError traceback in config/rules."""
     from typer.testing import CliRunner

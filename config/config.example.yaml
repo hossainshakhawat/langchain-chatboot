@@ -15,7 +15,7 @@ models:
     # api_key_env: null            # NAME of an env var holding a placeholder key some local servers demand
     temperature: 0.0
     timeout_s: 120
-    max_retries: 0                 # retries are ours (run_with_policy), not the client's
+    max_retries: 0                 # pinned to 0 (also per role): retries are ours (run_with_policy), not the client's
   embeddings:
     # provider: ollama             # REQUIRED: ollama | openai_compatible | huggingface_local (in-process sentence-transformers)
     # model: "<embedding-model>"   # REQUIRED; huggingface_local also accepts a local directory path

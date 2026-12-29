@@ -60,7 +60,7 @@ class ModelSpec(Model):
     api_key_env: str | None = None  # NAME of an env var; the key itself is never in config
     temperature: float = 0.0
     timeout_s: float = Field(default=120.0, gt=0)
-    max_retries: int = Field(default=0, ge=0)
+    max_retries: Literal[0] = 0  # retries belong to run_with_policy; the client builders hardcode 0
     max_tokens: int | None = Field(default=None, gt=0)
 
 
@@ -79,7 +79,7 @@ class RoleOverride(Model):
     temperature: float | None = None
     timeout_s: float = Field(default=120.0, gt=0)
     max_tokens: int | None = Field(default=None, gt=0)
-    max_retries: int | None = Field(default=None, ge=0)
+    max_retries: Literal[0] | None = None  # pinned like ModelSpec: retries are ours (run_with_policy)
 
 
 def _dispatcher_role() -> RoleOverride:
