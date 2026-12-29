@@ -347,7 +347,10 @@ async def test_reset_with_invalid_input_leaves_the_existing_index_intact(tmp_pat
         assert info.value.code == code
         assert store.count() == before, code
     # ARCH R2 M1: invalid HF *options* are run-level input errors too (empty text_fields, bad split, max_rows 0).
-    for options in ({"text_fields": []}, {"split": "train[:5]"}, {"split": "bad split"}, {"max_rows": 0}, {"skip_rows": -1}):
+    for options in (
+        {"text_fields": []}, {"text_fields": [""]}, {"text_fields": ["text", "  "]}, {"split": "train[:5]"},
+        {"split": "bad split"}, {"max_rows": 0}, {"skip_rows": -1},
+    ):  # fmt: skip
         with pytest.raises(RagError) as info:
             await run(pipeline, Source(kind="huggingface", uri="org/name", options=options), reset=True)
         assert info.value.code == "CONFIG_INVALID", options

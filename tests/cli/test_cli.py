@@ -87,7 +87,7 @@ def test_cli_reset_with_invalid_hf_options_keeps_the_index(tmp_path: Path) -> No
         config = write_config(tmp_path, server.url)
         assert rag(config, "ingest", str(CORPUS)).exit_code == 0
         embedded = embed_calls(server)
-        for flags in (["--hf-split", "bad split"], ["--hf-limit", "0"]):
+        for flags in (["--hf-split", "bad split"], ["--hf-limit", "0"], ["--hf-text-field", ""], ["--hf-text-field", " "]):
             result = rag(config, "ingest", "--reset", "--hf", "org/name", *flags)
             assert result.exit_code == 2 and err(result)["code"] == "CONFIG_INVALID", flags
         again = rag(config, "ingest", str(CORPUS))

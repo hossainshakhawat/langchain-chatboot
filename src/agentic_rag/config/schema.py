@@ -163,6 +163,13 @@ class HuggingFaceLoaderConfig(Model):
     skip_rows: int = Field(default=0, ge=0)
     streaming: bool = True
 
+    @field_validator("text_fields")
+    @classmethod
+    def _text_fields_not_blank(cls, value: list[str]) -> list[str]:
+        if any(not name.strip() for name in value):  # detectable offline, so rejected before any --reset
+            raise ValueError("text field names must not be empty or whitespace")
+        return value
+
 
 class LoadersConfig(Model):
     text: TextLoaderConfig = Field(default_factory=TextLoaderConfig)
