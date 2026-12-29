@@ -1,0 +1,11 @@
+.venv*/
+__pycache__/
+*.pyc
+.*cache/
+.coverage*
+htmlcov/
+dist/
+.rag_data/
+config/config.yaml
+.env
+data/
