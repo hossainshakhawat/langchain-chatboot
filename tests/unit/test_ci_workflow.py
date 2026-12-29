@@ -7,7 +7,12 @@ from typing import Any
 
 import yaml
 
-WORKFLOW = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "ci.yml"
+# Shipped as ci/ci-workflow.yml.txt because the push token lacked the `workflow` scope;
+# copy it to .github/workflows/ci.yml to enable it.
+_ROOT = Path(__file__).resolve().parents[2]
+WORKFLOW = _ROOT / "ci" / "ci-workflow.yml.txt"
+if not WORKFLOW.exists():
+    WORKFLOW = _ROOT / ".github" / "workflows" / "ci.yml"
 
 
 def load() -> dict[str, Any]:
