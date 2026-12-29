@@ -63,8 +63,26 @@ def test_status_reflects_that_m1_is_implemented_with_the_unexecuted_gates() -> N
         assert gate in row, gate
     steps = status.split("## Next steps", 1)[1]
     assert "Start M1.0" not in steps and "start M1.0" not in steps
-    assert "offline-netns" in steps and "local_stack_smoke" in steps and "ci/ci-workflow.yml.txt" in steps
+    assert "offline-netns" in steps and "local_stack_smoke" in steps and "ci/ci-workflow.yml.txt" not in steps
     assert "| Code built | **none** |" not in status and "this PR holds documents only" not in status
+
+
+def test_status_records_the_first_github_run_and_the_waived_advisories() -> None:
+    status = (REPO / "docs" / "STATUS.md").read_text(encoding="utf-8")
+    gates = status.split("### Release gates", 1)[1].split("\n## ", 1)[0]
+    assert "52626646148" in gates and "offline-netns" in gates and "passed" in gates
+    assert "did not read" in gates and "continue-on-error" in gates  # the probe is a finding, not a gate
+    assert "has not yet gone green" in gates and "Dependency audit" in gates
+    assert "has not been run" not in gates  # the old 'pip-audit has not been run' sentence is gone
+    section = status.split("## Known limitations (M1)", 1)[1].split("\n### ", 1)[0]
+    for needle in (
+        "PYSEC-2026-311", "PYSEC-2026-3813", "PYSEC-2026-3814", "PYSEC-2026-3815", "chromadb", "PersistentClient",
+        "PYSEC-2026-4403", "PYSEC-2026-4404", "PYSEC-2026-4405", "PYSEC-2026-4406", "orjson", "reachability",
+        "pillow", "reportlab", "remove the waiver", "pip-audit",
+    ):  # fmt: skip
+        assert needle in section, needle
+    readme = (REPO / "README.md").read_text(encoding="utf-8")
+    assert "52626646148" in readme and "has not yet gone green" in readme
 
 
 def test_known_limitations_and_release_gates_are_recorded() -> None:

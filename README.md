@@ -98,5 +98,8 @@ More known limitations, each with what happens and the recommended fix, are in
 [docs/STATUS.md](docs/STATUS.md#known-limitations-m1): `usage.llm_calls` counts only completed calls, `allowed_hosts`
 accepts RFC 5737 documentation addresses, `HuggingFaceEmbeddings` loads lazily on the first query (set
 `privacy.offline: true` after the first download), a non-loopback bind accepts only the configured `Host`, role
-`timeout_s` overrides the chat timeout, and the soft-deadline check budgets one synthesizer attempt. The offline-netns
-CI job and any run against a real local model server have not been executed yet (release gates).
+`timeout_s` overrides the chat timeout, and the soft-deadline check budgets one synthesizer attempt. The offline-netns CI job passed on a GitHub-hosted runner
+(GitHub Actions run 52626646148; the telemetry probe step is a finding, not a gate, and its output has not been read),
+as did lint, types and tests on both Pythons. The dependency-audit step was the only failure; it now audits the runtime
+lockfile with eight documented waivers and has not yet gone green until it runs on GitHub. Any run against a real local
+model server has not been executed yet (release gate).

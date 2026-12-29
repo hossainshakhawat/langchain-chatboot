@@ -66,7 +66,7 @@ Expected corpus size and largest file (sets the `ingest.*` limits and the M2.3 t
 
 | Milestone | State |
 |---|---|
-| Milestone 1 | **implemented** (tasks M1.0 to M1.13 are committed on `feat/agentic-rag-m1`, reviewed in PR #2 and three architect and three QA rounds). The non-live suite passes on Python 3.11 and 3.12, with ruff and mypy clean. **Not executed (release gates):** the `offline-netns` CI job and its telemetry probe (user namespaces are blocked in the sandboxes, and the workflow ships as `ci/ci-workflow.yml.txt` because the push token lacks the `workflow` scope: copy it to `.github/workflows/ci.yml`), any run against a real local model server (`local_stack_smoke`, the S7 checks, A9 latency numbers) and `pip-audit`. Known limitations: [below](#known-limitations-m1) |
+| Milestone 1 | **implemented** (tasks M1.0 to M1.13 are committed on `feat/agentic-rag-m1`, reviewed in PR #2 and three architect and three QA rounds). The non-live suite passes on Python 3.11 and 3.12, with ruff and mypy clean. **Not executed (release gates):** any run against a real local model server (`local_stack_smoke`, the S7 checks, A9 latency numbers). **Executed on GitHub (run 52626646148):** lint, types and tests on 3.11 and 3.12, and the `offline-netns` job, all passed; the `Dependency audit` step failed on both test jobs and has been reworked (runtime lockfile only, eight waived advisories); `pip-audit` has not yet gone green until that change runs. Known limitations: [below](#known-limitations-m1) |
 | Milestone 2 | designs on file for M2.1 to M2.7 ([Appendix A](PLAN.md#appendix-a-milestone-2-and-3)); no trigger has fired |
 | Milestone 3 | not scheduled |
 
@@ -82,11 +82,15 @@ Found by the architect and QA reviews of the M1 implementation and deliberately 
 - **The soft-deadline check budgets one synthesizer attempt, not its retries.** `soft + agent + synthesizer <= hard` holds for one attempt, but the synthesizer retries `agent_max_attempts` times, so a slow synthesis can hit the hard deadline and return the extractive fallback (safe, but not "always fits"). Fix: budget `agent_max_attempts` attempts, or clip the retries to the hard remainder.
 - **`--reset` can still leave an empty index when a failure only shows up after the wipe.** Paths, roots, run limits, the `--loader` name, HF id and HF options are validated first (audited: these are all the run inputs). What cannot be known up front: Hub-side failures with `--hf` (dataset not found, auth, network), the embedding server being unreachable or failing, and `ingest.max_embedding_chars_per_run`, which depends on the chunked text. Fix: load and embed into a new collection, then swap.
 
-### Release gates not yet executed
+- **Waived advisory: `chromadb` 1.5.9 (PYSEC-2026-311, PYSEC-2026-3813, PYSEC-2026-3814, PYSEC-2026-3815).** All four describe the Chroma *server* (HTTP API, auth providers, tenants, `trust_remote_code` on the server endpoint). This project uses only the embedded `PersistentClient` and never starts or contacts a Chroma server, so they do not apply. No fixed release exists. CI waives exactly these IDs, each with a reason; remove the waiver when a fixed release exists, and re-run `pip-audit` regularly (new advisories are not waived).
+- **Waived advisory: `orjson` 3.13.0 (PYSEC-2026-4403, PYSEC-2026-4404, PYSEC-2026-4405, PYSEC-2026-4406).** Memory-safety and hash-collision issues in `orjson.loads`/`dumps`. `orjson` is only a transitive dependency of `chromadb`; this project never imports it. Whether `chromadb` calls the affected functions on attacker-influenced data is **unverified** (reachability not checked). No fixed release exists. Remove the waiver when a fixed release exists, and re-run `pip-audit` regularly.
+- **Not audited: `pillow` 13.0.0 (CVE-2026-137940).** It comes only from `reportlab` in the dev group (the tests generate PDFs), not from the runtime closure, so the CI audit exports the runtime lockfile without the dev group and the advisory does not appear. The dev environment still contains it.
 
-- The `offline-netns` CI job (`unshare -rn`), the negative control and the Chroma/`hf_xet` telemetry probe have not been executed: user namespaces are blocked in the development and review sandboxes, so Rust-level egress is unproven and the probe result is unrecorded.
-- No run against a real local model server (Ollama or an OpenAI-compatible one) has been executed: the `local_stack_smoke` live test, the A9 latency calibration, structured-output quality on a small model, and the check that the server refuses cloud models are all open. Everything model-facing ran against fakes, a fake Ollama-protocol server and a QA-owned fake server.
-- The GitHub Actions workflow itself has not been executed; only its shape is tested. `pip-audit` has not been run.
+### Release gates
+
+- **`offline-netns`: executed and passed** on a GitHub-hosted Ubuntu runner (GitHub Actions run 52626646148, job `offline-netns`): the suite ran with no network, and the negative control confirmed the namespace has no route out. The telemetry probe step is `continue-on-error`, so its result is a finding, not a gate; **the owner did not read its output**, so whether Chroma or `hf_xet` tried to phone home with the flags unset is still unrecorded. User namespaces remain blocked in the development and review sandboxes.
+- **Lint, types and tests passed on both Pythons (3.11 and 3.12)** in the same run. The only failure was the `Dependency audit` step on both test jobs: it audited the project itself (not on the index) and the dev group. The step now audits the exported runtime lockfile with eight waived advisories (see the entries above). `pip-audit` is a CI step, but it **has not yet gone green** until that change runs on GitHub; the Secret scan step after it has also never run in CI (locally it reports nothing).
+- No run against a real local model server (Ollama or an OpenAI-compatible one) has been executed: the `local_stack_smoke` live test, the A9 latency calibration, structured-output quality on a small model, and the check that the server refuses cloud models are all open. Everything model-facing ran against fakes, a fake Ollama-protocol server and a QA-owned fake server. These have not been executed.
 
 ## Open risks
 
@@ -94,7 +98,7 @@ All risks stay open until code exists ([PLAN](PLAN.md#risks)). Highest rated now
 
 ## Next steps
 
-1. Review and merge PR #2 (Milestone 1). Copy `ci/ci-workflow.yml.txt` to `.github/workflows/ci.yml` with a token that has the `workflow` scope, and check that both jobs go green on GitHub, including the `offline-netns` job (it has never run); record the telemetry probe result here.
-2. When a local model server is available, run the S7 checks and the `local_stack_smoke` test (A9 numbers, cloud models refused), and run `pip-audit`.
+1. Review and merge PR #2 (Milestone 1). Push this branch and check that the `Dependency audit` and `Secret scan` steps go green on both Pythons on GitHub; open the `offline-netns` telemetry probe output and record the result here (the owner has not read it yet).
+2. When a local model server is available, run the S7 checks and the `local_stack_smoke` test (A9 numbers, cloud models refused).
 3. Answer the open questions that size the limits (corpus size, which local model server and models), and confirm or correct the seven assumptions above.
 4. Decide which of the [known limitations](#known-limitations-m1) to fix first (warm `HuggingFaceEmbeddings` at serve start, count failed attempts in `usage`, `api.allowed_hosts`, role `timeout_s` inheritance), then plan Milestone 2 (the triggers are in [PLAN](PLAN.md#milestones)).
