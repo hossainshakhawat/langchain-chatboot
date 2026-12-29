@@ -330,6 +330,27 @@ def test_cli_missing_config_file_is_config_invalid(tmp_path: Path) -> None:
         load_config(tmp_path / "nope.yaml")
 
 
+def test_nul_byte_in_a_path_field_is_config_invalid_everywhere(tmp_path: Path) -> None:
+    """QA R3 N3: a NUL in ingest.allowed_roots or app.data_dir used to be a ValueError traceback in config/rules."""
+    from typer.testing import CliRunner
+
+    from agentic_rag.cli import app
+
+    for body, field in (
+        ('app:\n  data_dir: "a\\0b"\n', "app.data_dir"),
+        ('ingest:\n  allowed_roots: ["ok", "a\\0b"]\n', "ingest.allowed_roots"),
+    ):
+        path = tmp_path / "nul.yaml"
+        path.write_text(f"version: 1\nmodels:\n  chat: {{provider: ollama, model: m}}\n  embeddings: {{provider: ollama, model: e}}\n{body}")
+        with expect("CONFIG_INVALID", field):
+            load_config(path)
+        result = CliRunner().invoke(app, ["--config", str(path), "--json", "config", "validate"])
+        assert result.exit_code == 2 and "Traceback" not in result.output, field
+        assert '"CONFIG_INVALID"' in result.stderr and field in result.stderr
+        shown = CliRunner().invoke(app, ["--config", str(path), "config", "show"])
+        assert shown.exit_code == 2 and "Traceback" not in shown.output
+
+
 def test_malformed_yaml_is_config_invalid(tmp_path: Path) -> None:
     path = tmp_path / "bad.yaml"
     path.write_text(textwrap.dedent("a: [unclosed"))

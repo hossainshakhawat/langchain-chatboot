@@ -26,11 +26,23 @@ def validation_error(exc: ValidationError, *, prefix: str = "") -> RagError:
     return RagError("CONFIG_INVALID", f"Invalid configuration at {field}: {first['msg']}", {"field": field})
 
 
+def _no_nul(path: Path) -> Path:
+    """A NUL makes ``Path.resolve`` raise ValueError later (config/rules); reject it where the path is read."""
+    if "\x00" in str(path):
+        raise ValueError("a path must not contain a NUL byte")
+    return path
+
+
 class AppSection(Model):
     data_dir: Path = Path("./.rag_data")
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     log_format: Literal["json", "console"] = "json"
     log_document_text: bool = False
+
+    @field_validator("data_dir")
+    @classmethod
+    def _data_dir_no_nul(cls, value: Path) -> Path:
+        return _no_nul(value)
 
 
 class PrivacyConfig(Model):
@@ -179,6 +191,12 @@ class LoadersConfig(Model):
 
 class IngestConfig(Model):
     allowed_roots: list[Path] = Field(default_factory=lambda: [Path("./data/inbox")])
+
+    @field_validator("allowed_roots")
+    @classmethod
+    def _roots_no_nul(cls, value: list[Path]) -> list[Path]:
+        return [_no_nul(p) for p in value]
+
     follow_symlinks: bool = False
     recursive: bool = True
     include_globs: list[str] = Field(default_factory=lambda: ["**/*"])
