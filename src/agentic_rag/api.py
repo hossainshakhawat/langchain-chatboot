@@ -43,11 +43,27 @@ STATUS = {
     "NOT_FOUND": 404,
     "BUSY": 409,
     "DATA_DIR_LOCKED": 409,
+    "EMBEDDING_MISMATCH": 409,  # the index was built with another embedding model: a conflict with stored state
+    # Per-document codes normally sit inside the IngestReport (status 200); they escape only with
+    # ``ingest.continue_on_error: false``, and then the document, not the request, is the problem.
+    "UNSUPPORTED_FORMAT": 422,
+    "FILE_TOO_LARGE": 422,
+    "EMPTY_DOCUMENT": 422,
+    "ENCODING_ERROR": 422,
+    "PDF_CORRUPT": 422,
+    "PDF_ENCRYPTED": 422,
+    "NO_TEXT_LAYER": 422,
+    "TOO_MANY_PAGES": 422,
+    "TOO_MANY_CHUNKS": 422,
+    "DUPLICATE_DOCUMENT_KEY": 422,
+    "LOADER_TIMEOUT": 504,
     "BUDGET_EXCEEDED": 422,
     "RUN_LIMIT_EXCEEDED": 422,
     "UPSTREAM_MODEL_ERROR": 502,
     "ALL_AGENTS_FAILED": 502,
     "REQUEST_TIMEOUT": 504,
+    "LOOP_LIMIT_EXCEEDED": 500,
+    "INTERNAL": 500,
 }
 
 
@@ -58,7 +74,11 @@ class IngestRequest(Model):
 
 
 def error_response(error: RagError, status: int | None = None) -> JSONResponse:
-    return JSONResponse(error.payload(), status_code=status or STATUS.get(error.code, 500))
+    """A code outside ``STATUS`` is a bug or a CLI-only code: 500 ``INTERNAL``, without echoing its message."""
+    if status is None and error.code not in STATUS:
+        log.error("api_unmapped_error_code", code=error.code)
+        error = RagError("INTERNAL", "An internal error occurred.")
+    return JSONResponse(error.payload(), status_code=status or STATUS[error.code])
 
 
 def host_of(header: str) -> str:

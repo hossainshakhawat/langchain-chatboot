@@ -18,6 +18,7 @@ from tests.fakes import CountingEmbeddings, InMemoryStore, ScriptedChatModel, ma
 
 CORPUS = Path(__file__).resolve().parents[1] / "fixtures" / "corpus"
 GOOD = {"Host": "127.0.0.1:8080"}
+TECH_STACK = CORPUS.parents[2] / "docs" / "TECH_STACK.md"
 
 
 def make_app(tmp_path: Path, synth: ScriptedChatModel | None = None, **cfg: Any) -> tuple[Any, RagApp, Any]:
@@ -287,6 +288,42 @@ async def test_api_config_and_privacy_errors_are_not_a_bare_500(tmp_path: Path) 
         async with client(app) as c:
             response = await c.post("/query", json={"question": "q?"})
         assert response.status_code == status and code(response) == raised.code, raised.code
+
+
+async def test_api_every_documented_code_has_a_status_and_unknown_codes_are_internal(tmp_path: Path) -> None:
+    """PR2 review 7: EMBEDDING_MISMATCH came back as 500 with its own code, contradicting 'anything else is INTERNAL'."""
+    import re
+
+    from agentic_rag.api import STATUS
+
+    tech = TECH_STACK.read_text(encoding="utf-8")
+    table = tech.split("| Group | Codes |", 1)[1].split("\n\n", 1)[0]
+    documented: set[str] = set()
+    for line in table.splitlines()[2:]:
+        m1_part = line.split("[M2")[0]  # Milestone 2 codes do not exist yet
+        documented |= set(re.findall(r"`([A-Z][A-Z_]+)`", m1_part)) - {"HF_"}
+    unreachable_over_http = {  # HF ingest is CLI-only; the table lists the HF_* sub-codes by their bare suffix
+        "DATASET_INVALID", "DATASET_NOT_FOUND", "AUTH_REQUIRED", "FIELD_MISSING", "NETWORK_ERROR",
+    }  # fmt: skip
+    missing = sorted(code for code in documented - unreachable_over_http if code not in STATUS)
+    assert not missing, f"documented codes without an HTTP status: {missing}"
+    assert STATUS["EMBEDDING_MISMATCH"] == 409
+
+    app, rag, _ = make_app(tmp_path)
+
+    async def mismatch(*a: Any, **k: Any) -> Any:
+        raise RagError("EMBEDDING_MISMATCH", "different model", {"stored": "a", "configured": "b"})
+
+    async def alien(*a: Any, **k: Any) -> Any:
+        raise RagError("SOMETHING_NEW", "secret detail", {"x": 1})
+
+    rag.ingest = mismatch  # type: ignore[method-assign]
+    rag.query = alien  # type: ignore[method-assign]
+    async with client(app) as c:
+        first = await c.post("/ingest", json={})
+        second = await c.post("/query", json={"question": "q?"})
+    assert first.status_code == 409 and code(first) == "EMBEDDING_MISMATCH"
+    assert second.status_code == 500 and code(second) == "INTERNAL" and "secret" not in second.text
 
 
 async def test_api_allows_loopback_host_with_port(tmp_path: Path) -> None:
