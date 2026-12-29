@@ -53,6 +53,29 @@ def test_s1b_is_recorded_as_not_reproduced_and_no_doc_asserts_the_stale_reason()
     assert "recorded in docs/STATUS.md" in recheck  # the comment is now true because of the asserts above
 
 
+def test_known_limitations_and_release_gates_are_recorded() -> None:
+    """ARCH R2: limitations the review left open are written down with what happens and the recommended fix."""
+    status = (REPO / "docs" / "STATUS.md").read_text(encoding="utf-8")
+    assert "## Known limitations (M1)" in status
+    section = status.split("## Known limitations (M1)", 1)[1].split("\n## ", 1)[0]
+    for needle in (
+        "usage.llm_calls", "allowed_hosts", "RFC 5737", "HuggingFaceEmbeddings", "privacy.offline",
+        "0.0.0.0", "api.allowed_hosts", "timeout_s", "synthesizer attempt", "offline-netns", "real local model server",
+        "not been executed",
+    ):  # fmt: skip
+        assert needle in section, needle
+    readme = (REPO / "README.md").read_text(encoding="utf-8")
+    known = readme.split("## Known limits (M1)", 1)[1]
+    assert "Hub-side" in known and "empty index" in known and "docs/STATUS.md" in known
+    tech = (REPO / "docs" / "TECH_STACK.md").read_text(encoding="utf-8")
+    assert "Hub-side failures cannot be validated up front" in tech
+    assert "abort before any write" in tech and "per-document failures" in tech
+    assert "`CONFIG_INVALID`, `CONFIG_PROVIDER_NOT_SET` and `PRIVACY_VIOLATION` map to 400" in tech
+    agent = (REPO / "docs" / "AGENT.md").read_text(encoding="utf-8")
+    assert "so a soft-deadline synthesis always fits" not in agent
+    assert "one synthesizer attempt" in agent
+
+
 def test_readme_states_the_deployment_requirements() -> None:
     readme = (REPO / "README.md").read_text(encoding="utf-8")
     for needle in (

@@ -127,7 +127,7 @@ Tasks beyond N wait inside LangGraph (the wait counts against the request deadli
 
 **Startup checks** (`validate_runtime(cfg)`, run by `rag config validate` and `RagApp.build`):
 - Error: `request_timeout_s < agent_timeout_s`.
-- Error: `soft_deadline_s + agent_timeout_s + models.roles.synthesizer.timeout_s > request_timeout_s`, so a soft-deadline synthesis always fits before the hard deadline. Defaults: 240 + 30 + 120 = 390 <= 420.
+- Error: `soft_deadline_s + agent_timeout_s + models.roles.synthesizer.timeout_s > request_timeout_s`: this budgets **one synthesizer attempt** after the soft deadline, not its retries (`agent_max_attempts` times), so a slow synthesis with retries can still hit the hard deadline and return the extractive fallback. Defaults: 240 + 30 + 120 = 390 <= 420.
 - Warning: `N > max_subquestions`.
 - Warning: the **pre-synthesis worst case** exceeds `soft_deadline_s`. With `waits = sum(min(retry_max_backoff_s, retry_initial_backoff_s * 2**k) for k in range(agent_max_attempts - 1))`, M1 computes `dispatcher_timeout + ceil(M/N) * (agent_max_attempts * 2 * agent_timeout_s + waits)` (the dispatcher term is 0 with `passthrough`). Defaults: `60 + 1 * (2*2*30 + 0.5) = 180.5 s <= 240 s`.
 - **What the check does not bound (PR-2):** waiting caused by other queries (none inside one M1 process; another process on the same model server can still cause it), and local-server stalls (model loading, GPU contention). It bounds this query's own steps, not the query, and the warning text says so; those cases are what the soft and hard deadlines are for. The gate-aware version is in A.1.

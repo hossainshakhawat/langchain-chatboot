@@ -70,6 +70,24 @@ Expected corpus size and largest file (sets the `ingest.*` limits and the M2.3 t
 | Milestone 2 | designs on file for M2.1 to M2.7 ([Appendix A](PLAN.md#appendix-a-milestone-2-and-3)); no trigger has fired |
 | Milestone 3 | not scheduled |
 
+## Known limitations (M1)
+
+Found by the architect and QA reviews of the M1 implementation and deliberately left as they are. Each entry says what happens and the recommended fix.
+
+- **`usage.llm_calls` counts only completed calls.** Attempts that time out or fail are not counted, so `usage` can show fewer calls than the model server received (QA B3), although AGENT.md and PROCESS F15 say usage shows calls already paid for. Fix: record the call (and an estimated token count) when an attempt starts in `guarded_call`.
+- **`allowed_hosts` accepts RFC 5737 documentation addresses** (192.0.2.x, 198.51.100.x, 203.0.113.x) when the owner lists them, because Python treats them as private (QA B4). Public addresses are still refused. Fix: reject the documentation ranges explicitly, or document that the list is owner-trusted.
+- **`HuggingFaceEmbeddings` loads lazily in the request path.** The first query builds the model, which blocks the event loop and, with `privacy.offline: false`, can reach the Hub for a missing model. Recommended: run once to download, then set `privacy.offline: true`; the fix is to warm the model at `rag serve` start.
+- **`Host: 0.0.0.0` is the only accepted Host when `api.host` is `0.0.0.0`.** A LAN client that uses the machine's real address gets 403, so a non-loopback bind is awkward (it stays safe). Proper fix: an explicit `api.allowed_hosts` list.
+- **A role's `timeout_s` overrides the chat timeout.** `RoleOverride.timeout_s` defaults to 120 and always wins over `models.chat.timeout_s`, so a chat-level value is silently ignored for the dispatcher and synthesizer. Fix: default it to `None` and inherit from `models.chat`.
+- **The soft-deadline check budgets one synthesizer attempt, not its retries.** `soft + agent + synthesizer <= hard` holds for one attempt, but the synthesizer retries `agent_max_attempts` times, so a slow synthesis can hit the hard deadline and return the extractive fallback (safe, but not "always fits"). Fix: budget `agent_max_attempts` attempts, or clip the retries to the hard remainder.
+- **`--reset` with `--hf` can leave an empty index if the Hub then fails.** Paths, roots, limits, HF id and options are validated first; Hub-side failures cannot be. Fix: load and embed into a new collection, then swap.
+
+### Release gates not yet executed
+
+- The `offline-netns` CI job (`unshare -rn`), the negative control and the Chroma/`hf_xet` telemetry probe have not been executed: user namespaces are blocked in the development and review sandboxes, so Rust-level egress is unproven and the probe result is unrecorded.
+- No run against a real local model server (Ollama or an OpenAI-compatible one) has been executed: the `local_stack_smoke` live test, the A9 latency calibration, structured-output quality on a small model, and the check that the server refuses cloud models are all open. Everything model-facing ran against fakes, a fake Ollama-protocol server and a QA-owned fake server.
+- The GitHub Actions workflow itself has not been executed; only its shape is tested. `pip-audit` has not been run.
+
 ## Open risks
 
 All risks stay open until code exists ([PLAN](PLAN.md#risks)). Highest rated now: RK1, RK3, RK10 and RK12 (likelihood high); RK9, RK13, RK14 and RK15 (impact high). RK13 (a library phoning home), RK15 (a local server that forwards text) and RK12 (malformed small-model output) come from the local-only decision; the round-4 fixes for them are the first thing a re-review should look at.

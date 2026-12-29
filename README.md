@@ -89,3 +89,14 @@ uv run ruff check src tests && uv run mypy
 
 No OCR; scanned PDFs fail with `NO_TEXT_LAYER`. No manifest: a change that does not alter chunk text is not detected
 until the text changes or you pass `--reset`. No grader/rewriter loop. One writer at a time.
+
+`--reset` validates paths, roots, run limits and Hugging Face id and options before it wipes anything, but Hub-side
+failures (dataset not found, auth, network) cannot be known up front: `--reset` with `--hf` can leave an empty index if
+the dataset then fails to load. Ingest the local corpus again, or pin and test the dataset first.
+
+More known limitations, each with what happens and the recommended fix, are in
+[docs/STATUS.md](docs/STATUS.md#known-limitations-m1): `usage.llm_calls` counts only completed calls, `allowed_hosts`
+accepts RFC 5737 documentation addresses, `HuggingFaceEmbeddings` loads lazily on the first query (set
+`privacy.offline: true` after the first download), a non-loopback bind accepts only the configured `Host`, role
+`timeout_s` overrides the chat timeout, and the soft-deadline check budgets one synthesizer attempt. The offline-netns
+CI job and any run against a real local model server have not been executed yet (release gates).
