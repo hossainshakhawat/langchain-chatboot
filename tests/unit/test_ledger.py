@@ -37,10 +37,7 @@ PLAN_NAMES = {
     "telemetry_flags_set_at_startup", "every_config_field_is_referenced",
 }  # fmt: skip
 
-PENDING: set[str] = {
-    # M1.13
-    "netns_blocks_non_loopback_connect",
-}  # fmt: skip
+PENDING: set[str] = set()
 
 
 def expand(token: str) -> list[str]:
