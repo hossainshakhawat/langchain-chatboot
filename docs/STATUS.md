@@ -1,0 +1,82 @@
+# Status
+
+**Purpose.** The living status page: current version and date, the owner's recorded decisions, assumptions awaiting confirmation, which reviews are done, what is verified and what is not, milestone progress, open risks and next steps. Update this file, not the design files, when only the status changes.
+
+**See also:** [PLAN](PLAN.md) · [AGENT](AGENT.md) · [TECH_STACK](TECH_STACK.md) · [PROCESS](PROCESS.md)
+
+## Current version
+
+| | |
+|---|---|
+| Version | v9: round-4 review fixes applied to the five-file set ([Appendix B](PROCESS.md#appendix-b-review-history), PR-16); v8 was the five-file split (PR-15) |
+| Date | 2026-12-29 |
+| Repository | `github.com/hossainshakhawat/langchain-chatboot`: only its initial `README.md`; this PR holds documents only |
+| Code built | **none** |
+
+## Decisions
+
+All four were **answered by the repo owner on 2026-12-29**. Where the owner's words were short, the "Reading" column states how this plan interprets them; the reading is mine, not the owner's.
+
+| # | Decision | Owner's answer | Reading applied in this plan | Lands in |
+|---|---|---|---|---|
+| D1 | Default chat and embedding provider | **None.** There must be no default provider; if it is not set the system must fail at startup with a clear error | `models.chat` and `models.embeddings` `provider` and `model` are required, error `CONFIG_PROVIDER_NOT_SET` lists the local options, the example config has only commented placeholders, no hosted-provider default remains | [Config mechanics](TECH_STACK.md#config-mechanics), [Startup validation](TECH_STACK.md#startup-validation), M1.1, PR-11 |
+| D2 | Scanned PDFs / OCR | **Not needed** | Non-goal; image-only PDFs fail with `NO_TEXT_LAYER` and the page count | [Goals](PLAN.md#goals), [Loaders](TECH_STACK.md#loaders), M1.4, PR-12 |
+| D3 | HTTP API | **"Just a plain API, no over-engineering"** | M1 wrapper with `GET /health`, `POST /query`, `POST /ingest` (server-side paths under `allowed_roots` only, no upload, no HF over HTTP), loopback bind, optional single static bearer token, the same error shape; no pagination, CRUD, streaming, multi-user auth or rate limiting | [CLI and HTTP contract](TECH_STACK.md#cli-and-http-contract), M1.12, PR-13 |
+| D4 | Send document text to outside providers? | **No.** Nothing may leave the machine; LLM and embeddings must be local (e.g. Ollama or another local server, local sentence-transformers) | Local-only providers, privacy guard on by default, remote tracing and telemetry off and rejected, no cost accounting; Hub or registry downloads bring data in but send no document text out. **Guarantee, precisely:** this application never sends text to a non-loopback endpoint; a local model server that forwards by itself (cloud models, gateways) is outside the guard and is covered by deployment requirements (`OLLAMA_NO_CLOUD=1`, an OS egress rule) | [Security and threat model](PROCESS.md#security-stride), ADR-005, PR-14 |
+
+## Assumptions awaiting confirmation
+
+These are my readings, not the owner's words; none is confirmed yet.
+
+1. **LAN model hosts are rejected by default** (the text would leave the machine); a box you own can be allowed by listing its exact private IP in `privacy.allowed_hosts`.
+2. Inbound downloads (model files, public datasets, `ollama pull`) are acceptable under D4; `privacy.offline: true` forbids even those after the first fetch.
+3. `privacy.allow_remote_providers` exists but is **unsupported** and defaults to false; it can be deleted for a hard guarantee.
+4. The A9 latency defaults (step 30 s, dispatcher 60 s, synthesizer 120 s, soft 240 s, hard 420 s) are guesses for an 8B-class model on one GPU; the M1.11 smoke test replaces them with measurements.
+5. FastAPI plus uvicorn, and the provider names `ollama`, `openai_compatible`, `huggingface_local`, are my choices.
+6. The deployment requirements `OLLAMA_NO_CLOUD=1` and a default-deny OS egress rule for the service user belong in the README; I treat them as acceptable operator duties (round 4, R4-M2).
+7. `rag serve` runs one query at a time and answers a second request with `BUSY` instead of queueing it (R4-M6); the advisory serve lock makes the CLI refuse while the server runs.
+
+### Other open questions
+
+None of these blocks M1.
+
+Expected corpus size and largest file (sets the `ingest.*` limits and the M2.3 trigger); which local model server and models you will run (sets A9 and the README); multi-turn chat (the plan is single-turn); which Hugging Face datasets first, and whether any are private (`HF_TOKEN`).
+
+## Reviews
+
+| Review | Outcome |
+|---|---|
+| Architecture review round 1 | done: approve with changes (blockers R1-B1, R1-B2; 11 majors; 22 minors), incorporated |
+| Architecture review round 2 | done: approve with changes (3 majors), incorporated |
+| Architecture review round 3 | done: approve with changes (5 majors), incorporated |
+| Repo owner's PR review | done: PR-1 to PR-10 answered ([Appendix B](PROCESS.md#appendix-b-review-history)) |
+| Owner decisions D1-D4 | incorporated in v7 (PR-11 to PR-14) |
+| **Architecture review round 4** (five-file set v8; the first independent look at the privacy, provider, HTTP and latency additions) | **done**: approve with changes, no blockers, six majors: R4-M1 redirects and proxies, R4-M2 the "nothing leaves the machine" wording and servers that forward, R4-M3 the socket-block fixture, R4-M4 HTTP wrapper hardening, R4-M5 the four tracing variables, R4-M6 concurrent queries; minors R4-m1 to m12. All applied in v9 (PR-16) |
+| **Round-4 fixes (v9)** | **NOT independently re-reviewed.** Only mechanical checks were run (links, anchors, ids, fences, Mermaid parse, identifier preservation) |
+
+## Verified and unverified
+
+- **Verified by running** (2026-12-29, Python 3.11.18, 3.12.16, 3.13.5): S1a to S1e, S2 to S2c, S3, S4 to S6. Both Mermaid blocks parse (`mermaid.parse` under jsdom); not viewed rendered.
+- **Verified by the round-4 reviewer** (Python 3.14 only): client env-var and redirect behaviour, proxy handling, `OPENAI_PROXY`, `HF_DATASETS_OFFLINE`, the Chroma switches, the four tracing variables, the URL rules. Detail in the [ledger](TECH_STACK.md#ledger).
+- **Read in docs, not run:** ChatOllama features; HF offline and telemetry variables; Ollama cloud models and `OLLAMA_NO_CLOUD`.
+- **Unverified (verify at implementation):** all local-model calls (S7); the exact client arguments for `trust_env` and `follow_redirects`; whether Chroma 1.5.9 or `hf_xet` send telemetry by default (not observable in the reviewer's 4 s probe; the M1.13 probe is meant to answer it); tiktoken and `TIKTOKEN_CACHE_DIR`; FastAPI and uvicorn behaviour including Host handling and the disabled docs URLs; the Ollama cloud-tag naming rule; the A9 latency numbers (guesses for an 8B-class model on one GPU); Windows and macOS. Table and ledger: [TECH_STACK](TECH_STACK.md#references).
+
+## Milestone progress
+
+| Milestone | State |
+|---|---|
+| Milestone 1 | **not started** (tasks M1.0 to M1.13); no code exists. Gate: the M1.0 library re-check |
+| Milestone 2 | designs on file for M2.1 to M2.7 ([Appendix A](PLAN.md#appendix-a-milestone-2-and-3)); no trigger has fired |
+| Milestone 3 | not scheduled |
+
+## Open risks
+
+All risks stay open until code exists ([PLAN](PLAN.md#risks)). Highest rated now: RK1, RK3, RK10 and RK12 (likelihood high); RK9, RK13, RK14 and RK15 (impact high). RK13 (a library phoning home), RK15 (a local server that forwards text) and RK12 (malformed small-model output) come from the local-only decision; the round-4 fixes for them are the first thing a re-review should look at.
+
+## Next steps
+
+1. The repo owner confirms or corrects the seven assumptions above.
+2. Independent re-review of the round-4 fixes (hermetic clients, guarantee wording, socket fixture and network-less run, HTTP hardening, tracing variables, serialised queries).
+3. Answer the open questions that size the limits (corpus size, which local model server and models).
+4. Start M1.0 (skeleton, CI, errors, types) and run its library re-check gate.
+5. When a local model server is available, run the S7 checks and the `local_stack_smoke` test (A9 numbers, cloud models refused); run the M1.13 telemetry probe.
