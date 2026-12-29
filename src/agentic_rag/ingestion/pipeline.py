@@ -20,7 +20,7 @@ from agentic_rag.config.rules import effective_chunking
 from agentic_rag.config.schema import AppConfig
 from agentic_rag.errors import BudgetExceeded, RagError
 from agentic_rag.ingestion.loaders.base import DocumentLoader, LoaderLimits, RawDocument, Source
-from agentic_rag.ingestion.loaders.hf_dataset import HuggingFaceDatasetLoader
+from agentic_rag.ingestion.loaders.hf_dataset import HuggingFaceDatasetLoader, validate_dataset_id
 from agentic_rag.ingestion.registry import LoaderRegistry
 from agentic_rag.ingestion.security import check_no_overlap, discover_files, resolve_under_roots
 from agentic_rag.ingestion.splitting import split_document
@@ -86,10 +86,11 @@ class IngestionPipeline:
         on_progress: Progress | None = None,
     ) -> IngestReport:
         run = _Run(self, effective_chunking(self.cfg, run_chunking), on_progress)
-        if reset:
-            await asyncio.to_thread(self.store.reset)
+        # Validate everything that can be rejected BEFORE a destructive reset: one typo must not wipe the index.
         items, discovery_failures = self._expand(sources)
         self._check_run_limits(items)
+        if reset:
+            await asyncio.to_thread(self.store.reset)
         report = run.report
         for failure in discovery_failures:
             report.documents_seen += 1
@@ -116,6 +117,7 @@ class IngestionPipeline:
         data_dir = self.cfg.app.data_dir
         for source in sources:
             if source.kind == "huggingface":
+                validate_dataset_id(source.uri)  # same check the loader makes, but before any reset
                 items.append(_Item(source))
                 continue
             if source.path is None:

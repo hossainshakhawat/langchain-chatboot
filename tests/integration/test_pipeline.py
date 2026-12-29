@@ -322,6 +322,34 @@ async def test_missing_path_is_not_found(tmp_path: Path) -> None:
     assert info.value.code == "NOT_FOUND"
 
 
+async def test_reset_with_invalid_input_leaves_the_existing_index_intact(tmp_path: Path) -> None:
+    """ARCH R1 M1: everything that can be rejected is rejected before ``store.reset`` runs."""
+    inbox = tmp_path / "inbox"
+    write_docs(inbox, 2)
+    cfg, store = cfg_for(tmp_path), InMemoryStore()
+    pipeline = make_pipeline(cfg, store, CountingEmbeddings())
+    await run(pipeline, named(inbox))
+    before = store.count()
+    assert before > 0
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "x.txt").write_text("text outside every allowed root\n")
+    bad_sources = {
+        "NOT_FOUND": Source(kind="path", uri="ghost", path=tmp_path / "ghost", trusted_root=tmp_path),
+        "PATH_NOT_ALLOWED": Source(kind="path", uri="o", path=outside / "x.txt"),  # untrusted and outside allowed_roots
+        "HF_DATASET_INVALID": Source(kind="huggingface", uri="../../etc/passwd"),
+    }
+    for code, source in bad_sources.items():
+        with pytest.raises(RagError) as info:
+            await run(pipeline, source, reset=True)
+        assert info.value.code == code
+        assert store.count() == before, code
+    tight = make_pipeline(cfg_for(tmp_path, ingest={"max_files_per_run": 1}), store, CountingEmbeddings())
+    with pytest.raises(RagError) as info:
+        await run(tight, named(inbox), reset=True)
+    assert info.value.code == "RUN_LIMIT_EXCEEDED" and store.count() == before
+
+
 async def test_reset_drops_the_collection_first(tmp_path: Path) -> None:
     inbox = tmp_path / "inbox"
     paths = write_docs(inbox, 2)

@@ -76,7 +76,7 @@ Each `RawPart` is split on its own and its locator copied to its chunks, so chun
 ### Idempotency
 
 **M1 (no database).** After splitting, `store.existing_ids(chunk_ids)` tells which chunks are stored. All present → the document is skipped (zero embedding calls, zero writes, G6). Otherwise only the missing chunks are embedded and upserted, then `store.ids_for_doc(doc_id) - new_ids` is deleted; this handles edits and chunk-size changes because both change the IDs.
-- **Embedding guard:** collection metadata records `embedding_model` and dimension; opening it with another model fails with `EMBEDDING_MISMATCH` unless `rag ingest --reset` (drop and recreate). The real distance space is read back and compared, because Chroma silently ignores a different space on reopen (S2).
+- **Embedding guard:** collection metadata records `embedding_model` and dimension; opening it with another model fails with `EMBEDDING_MISMATCH` unless `rag ingest --reset` (drop and recreate, after the run's paths, roots, limits and HF id have been validated, so a typo never wipes the index). The real distance space is read back and compared, because Chroma silently ignores a different space on reopen (S2).
 - **Accepted limits (RK11):** a change that does not alter chunk text (loader options) is not detected until the text changes or `--reset`; no listing, prune or gc; one writer at a time. **[M2.3]** adds a manifest, fingerprints and a write lock (A.2).
 
 ### Pipeline
@@ -218,7 +218,7 @@ Command `rag` (`agentic_rag.cli:app`, typer). Global: `--config PATH`, `--json`.
 
 | Command | Purpose |
 |---|---|
-| `rag ingest PATH... [--hf ORG/NAME --hf-split S --hf-config C --hf-revision R --hf-text-field F... --hf-limit N] [--loader NAME] [--chunk-size N --chunk-overlap N] [--reset]` | Ingest; chunk flags are per-run values (Splitting); `--reset` drops and recreates the collection first |
+| `rag ingest PATH... [--hf ORG/NAME --hf-split S --hf-config C --hf-revision R --hf-text-field F... --hf-limit N] [--loader NAME] [--chunk-size N --chunk-overlap N] [--reset]` | Ingest; chunk flags are per-run values (Splitting); `--reset` drops and recreates the collection, but only after the run's input has been validated (paths, roots, run limits, HF id) |
 | `rag query QUESTION [--max-agents N] [--top-k K] [--filter KEY=VALUE]... [--trace]` | Run the graph once; answer then numbered sources; filter keys are whitelisted |
 | `rag serve [--host H --port P]` | Start the HTTP wrapper (below) |
 | `rag config show` / `validate` | Configuration |
