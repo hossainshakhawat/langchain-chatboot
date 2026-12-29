@@ -14,7 +14,7 @@ A task is done when its listed tests pass and ruff and mypy are clean for the to
 
 ## Review gates
 
-- **Library re-check (M1.0):** before M1.7 and M1.10 start, re-run S1a, S1b, S1c, S3 on the locked versions; a failing item needs an ADR amendment.
+- **Library re-check (M1.0):** before M1.7 and M1.10 start, re-run S1a, S1b, S1c, S3 on the locked versions; a failing item needs an amendment to the affected decision (TECH_STACK, Decisions).
 - **Ledger gate (M1.11):** `every_section9_test_exists` (G8) fails if a test named in the STRIDE or failure-matrix tables is not defined under `tests/`.
 - **Socket-block fixture (Python-level):** patches `connect`, `connect_ex`, `sendto`, `create_connection` and `getaddrinfo`; any non-loopback use fails every non-live test. It catches Python-level egress only, not Rust code (Chroma, `hf_xet`) or threads that outlive a test.
 - **Network-less run (M1.13):** the offline suite also runs in a network namespace, which backs the claim for Rust code.
@@ -23,7 +23,7 @@ A task is done when its listed tests pass and ruff and mypy are clean for the to
 
 ## How decisions are recorded
 
-Owner decisions (D1-D4): [STATUS](STATUS.md#decisions), with date, the owner's words and the reading applied. Architecture decisions: ADR-001 to ADR-005 in [TECH_STACK](TECH_STACK.md#adrs), expanded by M1.11 into `docs/adr/NNNN-title.md`. Review findings carry ids (`R1-` to `R4-`, `PR-`) mapped in [Appendix B](#appendix-b-review-history). Risks (RK): [PLAN](PLAN.md#risks). Unconfirmed assumptions: [STATUS](STATUS.md#assumptions-awaiting-confirmation).
+Owner decisions (D1-D4): [STATUS](STATUS.md#decisions), with date, the owner's words and the reading applied. Architecture decisions: AD1 to AD5 in [TECH_STACK](TECH_STACK.md#decisions). Review findings carry ids (`R1-` to `R4-`, `PR-`) mapped in [Appendix B](#appendix-b-review-history). Risks (RK): [PLAN](PLAN.md#risks). Unconfirmed assumptions: [STATUS](STATUS.md#assumptions-awaiting-confirmation).
 
 ## Testing strategy
 
@@ -132,10 +132,10 @@ The plan went through four independent architecture-review rounds, each ending "
 | PR-11 | D1: no default provider | Required providers, `CONFIG_PROVIDER_NOT_SET`, no hosted-provider defaults, Config mechanics (TECH_STACK.md), [Startup validation](TECH_STACK.md#startup-validation), M1.1 |
 | PR-12 | D2: no OCR | Non-goal; `NO_TEXT_LAYER`, Loaders (TECH_STACK.md), M1.4 |
 | PR-13 | D3: plain HTTP API | M1 wrapper (three endpoints), [CLI and HTTP contract](TECH_STACK.md#cli-and-http-contract), M1.12; the old HTTP design in Appendix A (PLAN.md) is gone |
-| PR-14 | D4: nothing leaves the machine | Local-only models, privacy guard ([TECH_STACK](TECH_STACK.md#privacy-guard)), telemetry and offline rules ([TECH_STACK](TECH_STACK.md#telemetry-and-offline)), ADR-005; tracing and cost accounting removed |
+| PR-14 | D4: nothing leaves the machine | Local-only models, privacy guard ([TECH_STACK](TECH_STACK.md#privacy-guard)), telemetry and offline rules ([TECH_STACK](TECH_STACK.md#telemetry-and-offline)), AD5; tracing and cost accounting removed |
 | PR-15 | Break the PR content into five files by purpose | [STATUS](STATUS.md), [PLAN](PLAN.md), [AGENT](AGENT.md), [TECH_STACK](TECH_STACK.md), [PROCESS](PROCESS.md); section-number references became links; no design content dropped |
 | R4-M1 | Redirects and proxies could carry text off the machine | Hermetic clients (`trust_env=False`, `follow_redirects=False`, `127.0.0.1` literal), proxy and `OPENAI_PROXY` handling, redirect and proxy tests; M1.2 |
-| R4-M2 | "Nothing leaves the machine" stronger than the guard delivers | Guarantee stated precisely (G9, ADR-005, D4); `-cloud` tags rejected; `OLLAMA_NO_CLOUD=1` and an OS egress rule as deployment requirements; X11, RK15 |
+| R4-M2 | "Nothing leaves the machine" stronger than the guard delivers | Guarantee stated precisely (G9, AD5, D4); `-cloud` tags rejected; `OLLAMA_NO_CLOUD=1` and an OS egress rule as deployment requirements; X11, RK15 |
 | R4-M3 | Socket-block fixture proves less than claimed | Fixture patches five calls and is described as Python-level; network-less CI run, M1.13 |
 | R4-M4 | HTTP wrapper open to DNS rebinding, remote reset, docs endpoints | Host/Origin allow-list, no reset over HTTP, docs off, bytes compare, cleartext warning; M1.12 |
 | R4-M5 | Tracing guard named two of four variables and never disabled them | All four rejected and force-disabled; exact-`true` behaviour noted; M1.1 |

@@ -1,4 +1,4 @@
-"""Prompts. Every system prompt declares document text as data (ADR-001, row X1)."""
+"""Prompts. Every system prompt declares document text as data (AD1, row X1)."""
 
 from __future__ import annotations
 

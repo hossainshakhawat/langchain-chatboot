@@ -1,4 +1,4 @@
-"""Chroma adapter behind ``ChunkStore`` (ADR-003): the ``chromadb`` client is used directly, with vectors we supply."""
+"""Chroma adapter behind ``ChunkStore`` (AD3): the ``chromadb`` client is used directly, with vectors we supply."""
 
 from __future__ import annotations
 

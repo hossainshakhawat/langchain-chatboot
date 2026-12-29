@@ -12,7 +12,7 @@ machine: **this application sends no document text off the machine.**
 - A library (`RagApp`), a CLI (`rag`) and a plain HTTP wrapper over the same functions.
 
 Design documents: [docs/PLAN.md](docs/PLAN.md), [docs/AGENT.md](docs/AGENT.md), [docs/TECH_STACK.md](docs/TECH_STACK.md),
-[docs/PROCESS.md](docs/PROCESS.md), [docs/STATUS.md](docs/STATUS.md); decisions in [docs/adr](docs/adr).
+[docs/PROCESS.md](docs/PROCESS.md), [docs/STATUS.md](docs/STATUS.md); decisions in [TECH_STACK](docs/TECH_STACK.md#decisions).
 
 ## Deployment requirements (read before you point it at private documents)
 

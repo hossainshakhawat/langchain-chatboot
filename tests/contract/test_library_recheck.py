@@ -8,7 +8,7 @@ S1c: a raising ``Send`` branch fails the whole ``ainvoke`` (so agents must retur
 FINDING (recorded in docs/STATUS.md): the spike in TECH_STACK says queue wait counts against a node
 timeout (NodeTimeoutError at 0.50 s with N=1 and four 0.3 s tasks). On the locked langgraph 1.3.6 / Python 3.12.16
 that did NOT reproduce: the same graph finished in 1.21 s with no error. The design does not depend on either
-behaviour because ``build_graph`` sets no node timeout (ADR-001), so these tests assert only what we rely on.
+behaviour because ``build_graph`` sets no node timeout (AD1), so these tests assert only what we rely on.
 """
 
 from __future__ import annotations

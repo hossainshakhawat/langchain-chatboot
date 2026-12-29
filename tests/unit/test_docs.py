@@ -1,38 +1,65 @@
-"""M1.11: the README states the deployment requirements and the ADRs are complete."""
+"""M1.11: the README states the deployment requirements and the Decisions section is complete."""
 
 from __future__ import annotations
 
 import re
+import subprocess
 from pathlib import Path
 
-import pytest
-
 REPO = Path(__file__).resolve().parents[2]
-ADRS = sorted((REPO / "docs" / "adr").glob("[0-9][0-9][0-9][0-9]-*.md"))
-SECTIONS = ("Status", "Context", "Decision", "Alternatives", "Consequences")
+TECH = (REPO / "docs" / "TECH_STACK.md").read_text(encoding="utf-8")
+DECISIONS = TECH.split("\n## Decisions\n", 1)[1].split("\n## ", 1)[0]
 
 
-def test_five_adrs_exist_in_order() -> None:
-    assert [p.name[:4] for p in ADRS] == ["0001", "0002", "0003", "0004", "0005"]
+def decision(n: int) -> str:
+    match = re.search(rf"^\*\*AD{n}: .+?(?=^\*\*AD{n + 1}: |\Z)", DECISIONS, re.M | re.S)
+    assert match, f"AD{n} missing"
+    return match.group(0)
 
 
-@pytest.mark.parametrize("path", ADRS, ids=lambda p: p.name)
-def test_adr_has_every_section_with_content(path: Path) -> None:
-    text = path.read_text(encoding="utf-8")
-    assert text.startswith(f"# ADR-{path.name[:4]}"), path.name
-    for section in SECTIONS:
-        body = re.search(rf"^## {section}\n(.+?)(?=^## |\Z)", text, re.M | re.S)
-        assert body and len(body.group(1).strip()) >= 8, f"{path.name}: empty or missing '## {section}'"
+def test_five_decisions_exist_in_order_with_why_and_consequences() -> None:
+    assert re.findall(r"^\*\*AD(\d): ", DECISIONS, re.M) == ["1", "2", "3", "4", "5"]
+    for n in range(1, 6):
+        text = decision(n)
+        assert "*Alternatives:*" in text and "*Consequences:*" in text and len(text) > 400, n
 
 
-def test_adr_one_records_the_s1b_finding_on_the_locked_versions() -> None:
-    text = (REPO / "docs" / "adr" / "0001-bounded-stategraph-with-send-fan-out.md").read_text(encoding="utf-8")
-    assert "S1b" in text and "1.3.6" in text and "does not depend" in text
+def test_there_is_no_adr_folder_and_nothing_refers_to_one() -> None:
+    assert not (REPO / "docs" / "adr").exists()
+    tracked = subprocess.run(["git", "ls-files"], cwd=REPO, capture_output=True, text=True, check=True).stdout.split()
+    pattern = re.compile(r"\bADRs?\b|ADR-\d|docs/adr|/adr/|#adrs", re.I)
+    offenders = []
+    for name in tracked:
+        path = REPO / name
+        if not path.is_file() or path.suffix not in {".md", ".py", ".yaml", ".yml", ".toml", ".txt", ""}:
+            continue
+        if path == Path(__file__).resolve():
+            continue
+        for number, line in enumerate(path.read_text(encoding="utf-8", errors="ignore").splitlines(), 1):
+            if pattern.search(line):
+                offenders.append(f"{name}:{number}")
+    assert not offenders, offenders
 
 
-def test_adr_five_states_the_guarantee_precisely() -> None:
-    text = next(p for p in ADRS if p.name.startswith("0005")).read_text(encoding="utf-8")
+def test_every_ad_reference_points_at_an_existing_decision() -> None:
+    for name in ("README.md", "docs/PLAN.md", "docs/STATUS.md", "docs/PROCESS.md", "docs/TECH_STACK.md", "docs/AGENT.md"):
+        text = (REPO / name).read_text(encoding="utf-8")
+        for n in re.findall(r"\bAD(\d)\b", text):
+            assert 1 <= int(n) <= 5, (name, n)
+        for anchor in re.findall(r"TECH_STACK\.md#(decisions[a-z-]*)", text):
+            assert anchor == "decisions", (name, anchor)
+
+
+def test_ad1_records_the_node_timeout_rationale_on_the_locked_versions() -> None:
+    text = decision(1)
+    assert "S1b" in text and "S1c" in text and "1.3.6" in text and "did **not** reproduce" in text
+    assert "depends on neither" in text
+
+
+def test_ad5_states_the_guarantee_precisely() -> None:
+    text = decision(5)
     assert "never sends text to a non-loopback endpoint" in text and "OLLAMA_NO_CLOUD" in text
+    assert "no default provider" in text.lower() and "CONFIG_PROVIDER_NOT_SET" in text and "-cloud" in text
 
 
 def test_s1b_is_recorded_as_not_reproduced_and_no_doc_asserts_the_stale_reason() -> None:
@@ -45,8 +72,7 @@ def test_s1b_is_recorded_as_not_reproduced_and_no_doc_asserts_the_stale_reason()
     agent = (REPO / "docs" / "AGENT.md").read_text(encoding="utf-8")
     line = next(ln for ln in agent.splitlines() if ln.startswith("- **No node-level timeout"))
     assert "S1c" in line and "because queue wait counts" not in line
-    adr4 = next(p for p in ADRS if p.name.startswith("0004")).read_text(encoding="utf-8")
-    assert "see ADR-0001 (S1b)" not in adr4 and "S1c" in adr4
+    assert "S1c" in decision(4)
     process = (REPO / "docs" / "PROCESS.md").read_text(encoding="utf-8")
     assert "No node `TimeoutPolicy` (S1b)" not in process
     recheck = (REPO / "tests" / "contract" / "test_library_recheck.py").read_text(encoding="utf-8")

@@ -4,7 +4,7 @@
 
 **See also:** [STATUS](STATUS.md) · [PLAN](PLAN.md) · [TECH_STACK](TECH_STACK.md) · [PROCESS](PROCESS.md)
 
-Agents here are **bounded pipelines, not free-form tool-calling agents**: a retrieval agent only embeds and searches, the LLM stages that read documents have no tools, and every step has a timeout and a retry budget ([ADR-001](TECH_STACK.md#adrs)). Requirements and the M1 task list are in [PLAN](PLAN.md); configuration keys named below are in [Configuration](TECH_STACK.md#configuration); failure rows (F9-F15, F19, F22) are in [Testing strategy](PROCESS.md#testing-strategy).
+Agents here are **bounded pipelines, not free-form tool-calling agents**: a retrieval agent only embeds and searches, the LLM stages that read documents have no tools, and every step has a timeout and a retry budget ([AD1](TECH_STACK.md#decisions)). Requirements and the M1 task list are in [PLAN](PLAN.md); configuration keys named below are in [Configuration](TECH_STACK.md#configuration); failure rows (F9-F15, F19, F22) are in [Testing strategy](PROCESS.md#testing-strategy).
 
 ## State graph
 

@@ -1,4 +1,4 @@
-"""Graph assembly (ADR-001). No node ``timeout=``: per-step timeouts live inside the nodes."""
+"""Graph assembly (AD1). No node ``timeout=``: per-step timeouts live inside the nodes."""
 
 from __future__ import annotations
 
