@@ -43,7 +43,10 @@ jobs:
           )
           uv run --frozen pip-audit -r /tmp/runtime-requirements.txt --no-deps --disable-pip "${WAIVERS[@]}"
       - name: Secret scan
-        run: uv run --frozen detect-secrets scan --all-files --exclude-files 'uv\.lock|\.venv|\.(mypy|ruff|pytest)_cache' > /tmp/scan.json && python3 -c "import json,sys; sys.exit(1 if json.load(open('/tmp/scan.json'))['results'] else 0)"
+        run: |
+          uv run --frozen detect-secrets scan --all-files --exclude-files '(^|/)\.git/|uv\.lock|\.venv|\.(mypy|ruff|pytest)_cache' > /tmp/scan.json
+          # Prints file:line: type for each finding (never a value) and fails; see scripts/check_secret_scan.py
+          uv run --frozen python scripts/check_secret_scan.py /tmp/scan.json
 
   offline-netns:
     # The Python fixture cannot see Rust-level code (Chroma, hf_xet). A network namespace with only loopback can.

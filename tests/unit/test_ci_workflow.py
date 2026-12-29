@@ -67,11 +67,37 @@ def test_every_action_is_pinned_to_a_major_version_or_sha() -> None:
                 assert "@" in step["uses"] and not step["uses"].endswith("@main"), step["uses"]
 
 
-def test_secret_scan_excludes_only_the_lockfile_venv_and_tool_caches() -> None:
-    run = next(s["run"] for s in load()["jobs"]["test"]["steps"] if "detect-secrets" in str(s.get("run", "")))
+def secret_scan_run() -> str:
+    return str(next(s["run"] for s in load()["jobs"]["test"]["steps"] if "detect-secrets" in str(s.get("run", ""))))
+
+
+def secret_scan_pattern() -> str:
+    run = secret_scan_run()
     assert "--all-files" in run and "--exclude-files" in run
-    pattern = run.split("--exclude-files", 1)[1].split("'")[1]
-    assert pattern == r"uv\.lock|\.venv|\.(mypy|ruff|pytest)_cache", "no blanket exclude of source, tests or docs"
+    return run.split("--exclude-files", 1)[1].split("'")[1]
+
+
+def test_secret_scan_excludes_only_git_internals_the_lockfile_venv_and_tool_caches() -> None:
+    import re
+
+    pattern = secret_scan_pattern()
+    assert pattern == r"(^|/)\.git/|uv\.lock|\.venv|\.(mypy|ruff|pytest)_cache", "no blanket exclude of src/tests/docs"
+    # detect-secrets applies the regex with re.search to the relative path: .git/ is excluded, lookalikes are not
+    for excluded in (".git/config", "sub/.git/config", ".git/hooks/pre-commit.sample", "uv.lock", ".venv/x.py"):
+        assert re.search(pattern, excluded), excluded
+    for scanned in (".github/workflows/ci.yml", "docs/.github/x.md", "src/agentic_rag/.gitignore", ".gitignore",
+                    "src/gitutils/.git_notes.py", "docs/STATUS.md", "tests/unit/test_config.py"):  # fmt: skip
+        assert not re.search(pattern, scanned), scanned
+
+
+def test_secret_scan_failure_is_diagnosable_and_still_a_gate() -> None:
+    run = secret_scan_run()
+    assert "python3 -c" not in run and "python -c" not in run  # no silent inline exit-code check
+    assert "scripts/check_secret_scan.py" in run and "/tmp/scan.json" in run
+    assert "||" not in run and "continue-on-error" not in str(
+        next(s for s in load()["jobs"]["test"]["steps"] if "detect-secrets" in str(s.get("run", "")))
+    ), "the step must stay a real gate"
+    assert (Path(__file__).resolve().parents[2] / "scripts" / "check_secret_scan.py").exists()
 
 
 WAIVED = {
