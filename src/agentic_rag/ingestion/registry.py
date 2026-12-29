@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from pathlib import Path
 
+from agentic_rag.config.rules import import_plugin_class
 from agentic_rag.config.schema import IngestConfig
 from agentic_rag.errors import RagError
 from agentic_rag.ingestion.loaders.base import DocumentLoader
@@ -64,9 +65,19 @@ class LoaderRegistry:
 
 
 def default_registry(cfg: IngestConfig) -> LoaderRegistry:
-    return LoaderRegistry(
+    registry = LoaderRegistry(
         [
             TextLoader(cfg.loaders.text.encodings),
             PdfLoader(cfg.loaders.pdf.password_env),
         ]
     )
+    for plugin in cfg.plugins:  # built-ins win an extension clash: plugins cover everything else
+        try:
+            registry.register(import_plugin_class(plugin)())
+        except RagError:
+            raise
+        except Exception:  # noqa: BLE001 - a plugin constructor may raise anything
+            raise RagError(
+                "CONFIG_INVALID", f"Plugin {plugin!r} could not be created.", {"field": "ingest.plugins"}
+            ) from None
+    return registry

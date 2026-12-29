@@ -73,7 +73,8 @@ def _is_loopback_host(host: str) -> bool:
         return False
 
 
-def _check_plugin(path: str) -> None:
+def import_plugin_class(path: str) -> type:
+    """Import ``pkg.module:Class`` and check it has the DocumentLoader members (config error otherwise)."""
     field = "ingest.plugins"
     module_name, sep, attr = path.partition(":")
     if not sep or not module_name or not attr:
@@ -84,6 +85,7 @@ def _check_plugin(path: str) -> None:
         raise invalid(field, f"Plugin {path!r} could not be imported.") from None
     if not isinstance(obj, type) or not all(hasattr(obj, a) for a in LOADER_ATTRS):
         raise invalid(field, f"Plugin {path!r} does not implement DocumentLoader.")
+    return obj
 
 
 def _overlaps(a: Path, b: Path) -> bool:
@@ -109,7 +111,7 @@ def validate_runtime(cfg: AppConfig) -> list[str]:
         if _overlaps(cfg.app.data_dir, root):
             raise invalid("ingest.allowed_roots", "allowed_roots must not overlap data_dir in either direction.")
     for plugin in cfg.ingest.plugins:
-        _check_plugin(plugin)
+        import_plugin_class(plugin)
     if not _is_loopback_host(cfg.api.host) and not (
         cfg.api.token_env and os.environ.get(cfg.api.token_env)
     ):
