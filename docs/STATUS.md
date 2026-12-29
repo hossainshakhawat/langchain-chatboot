@@ -72,15 +72,15 @@ Expected corpus size and largest file (sets the `ingest.*` limits and the M2.3 t
 
 ## Known limitations (M1)
 
-Found by the architect and QA reviews of the M1 implementation and deliberately left as they are. Each entry says what happens and the recommended fix.
+Found by the architect and QA reviews of the M1 implementation and deliberately left as they are. Each entry says what happens and the recommended fix. B3 and B4 are described in the QA report at `/opt/data/projects/langchain-chatboot-qa/QA_RESULTS_R1.md` (outside this repository, on the review host).
 
 - **`usage.llm_calls` counts only completed calls.** Attempts that time out or fail are not counted, so `usage` can show fewer calls than the model server received (QA B3), although AGENT.md and PROCESS F15 say usage shows calls already paid for. Fix: record the call (and an estimated token count) when an attempt starts in `guarded_call`.
 - **`allowed_hosts` accepts RFC 5737 documentation addresses** (192.0.2.x, 198.51.100.x, 203.0.113.x) when the owner lists them, because Python treats them as private (QA B4). Public addresses are still refused. Fix: reject the documentation ranges explicitly, or document that the list is owner-trusted.
 - **`HuggingFaceEmbeddings` loads lazily in the request path.** The first query builds the model, which blocks the event loop and, with `privacy.offline: false`, can reach the Hub for a missing model. Recommended: run once to download, then set `privacy.offline: true`; the fix is to warm the model at `rag serve` start.
-- **`Host: 0.0.0.0` is the only accepted Host when `api.host` is `0.0.0.0`.** A LAN client that uses the machine's real address gets 403, so a non-loopback bind is awkward (it stays safe). Proper fix: an explicit `api.allowed_hosts` list.
+- **`Host: 0.0.0.0` is the only accepted non-loopback Host when `api.host` is `0.0.0.0`** (the loopback forms `localhost`, `127.0.0.1` and `[::1]` are also accepted). A LAN client that uses the machine's real address gets 403, so a non-loopback bind is awkward (it stays safe). Proper fix: an explicit `api.allowed_hosts` list.
 - **A role's `timeout_s` overrides the chat timeout.** `RoleOverride.timeout_s` defaults to 120 and always wins over `models.chat.timeout_s`, so a chat-level value is silently ignored for the dispatcher and synthesizer. Fix: default it to `None` and inherit from `models.chat`.
 - **The soft-deadline check budgets one synthesizer attempt, not its retries.** `soft + agent + synthesizer <= hard` holds for one attempt, but the synthesizer retries `agent_max_attempts` times, so a slow synthesis can hit the hard deadline and return the extractive fallback (safe, but not "always fits"). Fix: budget `agent_max_attempts` attempts, or clip the retries to the hard remainder.
-- **`--reset` with `--hf` can leave an empty index if the Hub then fails.** Paths, roots, limits, HF id and options are validated first; Hub-side failures cannot be. Fix: load and embed into a new collection, then swap.
+- **`--reset` can still leave an empty index when a failure only shows up after the wipe.** Paths, roots, run limits, the `--loader` name, HF id and HF options are validated first (audited: these are all the run inputs). What cannot be known up front: Hub-side failures with `--hf` (dataset not found, auth, network), the embedding server being unreachable or failing, and `ingest.max_embedding_chars_per_run`, which depends on the chunked text. Fix: load and embed into a new collection, then swap.
 
 ### Release gates not yet executed
 

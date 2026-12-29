@@ -218,7 +218,7 @@ Command `rag` (`agentic_rag.cli:app`, typer). Global: `--config PATH`, `--json`.
 
 | Command | Purpose |
 |---|---|
-| `rag ingest PATH... [--hf ORG/NAME --hf-split S --hf-config C --hf-revision R --hf-text-field F... --hf-limit N] [--loader NAME] [--chunk-size N --chunk-overlap N] [--reset]` | Ingest; chunk flags are per-run values (Splitting); `--reset` drops and recreates the collection, but only after the run's input has been validated (paths, roots, run limits, HF id and options); Hub-side failures cannot be validated up front, so `--reset` with `--hf` can leave an empty index if the dataset then fails to load |
+| `rag ingest PATH... [--hf ORG/NAME --hf-split S --hf-config C --hf-revision R --hf-text-field F... --hf-limit N] [--loader NAME] [--chunk-size N --chunk-overlap N] [--reset]` | Ingest; chunk flags are per-run values (Splitting); `--reset` drops and recreates the collection, but only after the run's input has been validated (paths, roots, run limits, `--loader` name, HF id and options); Hub-side failures cannot be validated up front, so `--reset` with `--hf` can leave an empty index if the dataset then fails to load |
 | `rag query QUESTION [--max-agents N] [--top-k K] [--filter KEY=VALUE]... [--trace]` | Run the graph once; answer then numbered sources; filter keys are whitelisted |
 | `rag serve [--host H --port P]` | Start the HTTP wrapper (below) |
 | `rag config show` / `validate` | Configuration |

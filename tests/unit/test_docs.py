@@ -61,7 +61,8 @@ def test_known_limitations_and_release_gates_are_recorded() -> None:
     for needle in (
         "usage.llm_calls", "allowed_hosts", "RFC 5737", "HuggingFaceEmbeddings", "privacy.offline",
         "0.0.0.0", "api.allowed_hosts", "timeout_s", "synthesizer attempt", "offline-netns", "real local model server",
-        "not been executed",
+        "not been executed", "only accepted non-loopback Host", "loopback forms", "QA_RESULTS_R1.md",
+        "max_embedding_chars_per_run", "embedding server",
     ):  # fmt: skip
         assert needle in section, needle
     readme = (REPO / "README.md").read_text(encoding="utf-8")
