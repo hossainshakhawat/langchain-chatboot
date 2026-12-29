@@ -72,7 +72,7 @@ Expected corpus size and largest file (sets the `ingest.*` limits and the M2.3 t
 
 ## Known limitations (M1)
 
-Found by the architect and QA reviews of the M1 implementation and deliberately left as they are. Each entry says what happens and the recommended fix. B3 and B4 are described in the QA report at `/opt/data/projects/langchain-chatboot-qa/QA_RESULTS_R1.md` (outside this repository, on the review host).
+Found by the architect and QA reviews of the M1 implementation and deliberately left as they are. Each entry says what happens and the recommended fix. B3 and B4 come from the first QA round (finding IDs B3 and B4); the QA reports are not part of this repository.
 
 - **`usage.llm_calls` counts only completed calls.** Attempts that time out or fail are not counted, so `usage` can show fewer calls than the model server received (QA B3), although AGENT.md and PROCESS F15 say usage shows calls already paid for. Fix: record the call (and an estimated token count) when an attempt starts in `guarded_call`.
 - **`allowed_hosts` accepts RFC 5737 documentation addresses** (192.0.2.x, 198.51.100.x, 203.0.113.x) when the owner lists them, because Python treats them as private (QA B4). Public addresses are still refused. Fix: reject the documentation ranges explicitly, or document that the list is owner-trusted.

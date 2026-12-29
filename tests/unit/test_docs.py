@@ -61,7 +61,7 @@ def test_known_limitations_and_release_gates_are_recorded() -> None:
     for needle in (
         "usage.llm_calls", "allowed_hosts", "RFC 5737", "HuggingFaceEmbeddings", "privacy.offline",
         "0.0.0.0", "api.allowed_hosts", "timeout_s", "synthesizer attempt", "offline-netns", "real local model server",
-        "not been executed", "only accepted non-loopback Host", "loopback forms", "QA_RESULTS_R1.md",
+        "not been executed", "only accepted non-loopback Host", "loopback forms", "the QA reports are not part of this repository",
         "max_embedding_chars_per_run", "embedding server",
     ):  # fmt: skip
         assert needle in section, needle
