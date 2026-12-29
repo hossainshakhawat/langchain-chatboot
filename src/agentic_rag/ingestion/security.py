@@ -139,44 +139,53 @@ def discover_files(
         resolved = entry.resolve()
         return resolved if _under(resolved, root) else None
 
-    if top.is_file():
-        target = top.resolve()
-        if not _under(target, root):
-            return [], [_not_allowed("symlink escapes root" if top.is_symlink() else "outside root", top)]
-        return [target], []
-    base = top.resolve()
+    try:
+        if top.is_file():
+            target = top.resolve()
+            if not _under(target, root):
+                return [], [_not_allowed("symlink escapes root" if top.is_symlink() else "outside root", top)]
+            return [target], []
+        base = top.resolve()
+    except (OSError, RuntimeError, ValueError):
+        return [], [_not_allowed("unreadable path", top)]
     seen: set[Path] = set()
 
-    def walk(directory: Path) -> None:
-        real = directory.resolve()
-        if real in seen:
+    def visit(entry: Path) -> None:
+        rel = entry.relative_to(base).as_posix()
+        if _matches(cfg.exclude_globs, rel):
             return
-        seen.add(real)
+        if entry.is_dir():
+            if entry.is_symlink():
+                target = entry.resolve()
+                if not _under(target, root):
+                    failures.append(_not_allowed("symlink escapes root", entry))
+                    return
+                if not cfg.follow_symlinks:
+                    return
+            if cfg.recursive:
+                walk(entry)
+        elif entry.is_file() or entry.is_symlink():
+            if not _matches(cfg.include_globs, rel):
+                return
+            resolved_target = admit(entry)
+            if resolved_target is not None:
+                files.append(resolved_target)
+
+    def walk(directory: Path) -> None:
         try:
+            real = directory.resolve()
+            if real in seen:
+                return
+            seen.add(real)
             entries = sorted(directory.iterdir(), key=lambda p: p.name)
-        except OSError:  # PermissionError and friends: one unreadable directory must not abort the run
+        except (OSError, RuntimeError, ValueError):  # one unreadable directory must not abort the run
             failures.append(_not_allowed("unreadable directory", directory))
             return
         for entry in entries:
-            rel = entry.relative_to(base).as_posix()
-            if _matches(cfg.exclude_globs, rel):
-                continue
-            if entry.is_dir():
-                if entry.is_symlink():
-                    target = entry.resolve()
-                    if not _under(target, root):
-                        failures.append(_not_allowed("symlink escapes root", entry))
-                        continue
-                    if not cfg.follow_symlinks:
-                        continue
-                if cfg.recursive:
-                    walk(entry)
-            elif entry.is_file() or entry.is_symlink():
-                if not _matches(cfg.include_globs, rel):
-                    continue
-                resolved_target = admit(entry)
-                if resolved_target is not None:
-                    files.append(resolved_target)
+            try:  # stat() of an entry fails inside a mode-0444 directory: every OSError is a per-path failure
+                visit(entry)
+            except (OSError, RuntimeError, ValueError):
+                failures.append(_not_allowed("unreadable path", entry))
 
     walk(base)
     return sorted(set(files)), failures

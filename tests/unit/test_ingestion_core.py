@@ -102,6 +102,61 @@ def test_unreadable_subdirectory_is_a_per_path_failure_not_an_abort(
     assert failures[0].details["reason"] == "unreadable directory"
 
 
+@pytest.mark.parametrize("failing", ["stat", "is_dir", "is_file", "resolve"])
+def test_any_oserror_on_an_entry_is_a_per_path_failure_and_the_walk_continues(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failing: str
+) -> None:
+    """QA R4 N6: a directory with mode 0444 lists fine but stat() of its entries raises PermissionError, which used
+    to abort the whole ingest (CLI exit 1, HTTP 500). Simulated because the sandbox may run as root."""
+    root = tmp_path / "root"
+    (root / "sub").mkdir(parents=True)
+    (root / "ok.txt").write_text("fine\n")
+    (root / "sub" / "inner.md").write_text("never read\n")
+    (root / "later.txt").write_text("also fine\n")
+    original = getattr(Path, failing)
+
+    def denied(self: Path, *args: Any, **kwargs: Any) -> Any:
+        if self.name == "inner.md" or (failing == "resolve" and self.parent.name == "sub"):
+            raise PermissionError(13, "Permission denied", str(self))
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, failing, denied)
+    files, failures = discover_files(root, IngestConfig(), trusted_root=root)
+    assert sorted(f.name for f in files) == ["later.txt", "ok.txt"]
+    assert len(failures) == 1 and failures[0].code == "PATH_NOT_ALLOWED"
+    assert failures[0].details["reason"] in {"unreadable path", "unreadable directory"}
+    assert failures[0].details["path"].endswith("inner.md") or failures[0].details["path"].endswith("sub")
+
+
+@pytest.mark.skipif(hasattr(__import__("os"), "geteuid") and __import__("os").geteuid() == 0, reason="root ignores chmod")
+def test_real_mode_0444_directory_is_a_per_path_failure(tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    (root / "sub").mkdir(parents=True)
+    (root / "ok.txt").write_text("fine\n")
+    (root / "sub" / "inner.md").write_text("x\n")
+    (root / "sub").chmod(0o444)
+    try:
+        files, failures = discover_files(root, IngestConfig(), trusted_root=root)
+    finally:
+        (root / "sub").chmod(0o755)
+    assert [f.name for f in files] == ["ok.txt"] and len(failures) == 1
+
+
+def test_unreadable_top_level_path_is_a_failure_not_an_abort(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    original = Path.is_file
+
+    def denied(self: Path) -> bool:
+        if self == root:
+            raise PermissionError(13, "Permission denied", str(self))
+        return original(self)
+
+    monkeypatch.setattr(Path, "is_file", denied)
+    files, failures = discover_files(root, IngestConfig(), trusted_root=root)
+    assert files == [] and [f.code for f in failures] == ["PATH_NOT_ALLOWED"]
+
+
 def test_outside_roots_answer_does_not_depend_on_existence(tmp_path: Path) -> None:
     """PR2 review 3: 403 for an existing outside path but 404 for a missing one is a filesystem probe."""
     root = tmp_path / "root"
