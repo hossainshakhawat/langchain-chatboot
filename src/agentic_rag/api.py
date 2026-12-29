@@ -144,7 +144,7 @@ def create_app(rag: RagApp, cfg: AppConfig, *, env: Mapping[str, str] | None = N
             except ValueError:
                 size = -1
             if not 0 <= size <= MAX_BODY_BYTES:
-                raise RagError("INVALID_REQUEST", "The Content-Length is invalid or too large.", {"max": MAX_BODY_BYTES})
+                raise RagError("INVALID_REQUEST", "Invalid or too large Content-Length.", {"max": MAX_BODY_BYTES})
         received = bytearray()
         async for part in request.stream():  # cap while streaming: a chunked body has no Content-Length
             received += part
