@@ -74,13 +74,13 @@ def test_secret_key_in_yaml_rejected(tmp_path: Path) -> None:
 def test_env_name_keys_are_not_secrets(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PLACEHOLDER_KEY", "not-used-by-this-test")
     data = config_dict()
-    data["models"]["chat"]["api_key_env"] = "PLACEHOLDER_KEY"
+    data["models"]["chat"]["api_key_env"] = "PLACEHOLDER_KEY"  # pragma: allowlist secret
     data["limits"] = {"max_tokens_per_request": 1000}
-    assert load_config(write_yaml(tmp_path, data)).models.chat.api_key_env == "PLACEHOLDER_KEY"
+    assert load_config(write_yaml(tmp_path, data)).models.chat.api_key_env == "PLACEHOLDER_KEY"  # pragma: allowlist secret
 
 
 def test_secret_looking_value_rejected_without_echo(tmp_path: Path) -> None:
-    secret = "sk-" + "a" * 24
+    secret = "sk-" + "a" * 24  # pragma: allowlist secret
     data = config_dict(app={"data_dir": secret})
     with expect("CONFIG_INVALID") as ctx:
         load_config(write_yaml(tmp_path, data))

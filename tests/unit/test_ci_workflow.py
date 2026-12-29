@@ -65,3 +65,42 @@ def test_every_action_is_pinned_to_a_major_version_or_sha() -> None:
         for step in job["steps"]:
             if "uses" in step:
                 assert "@" in step["uses"] and not step["uses"].endswith("@main"), step["uses"]
+
+
+def test_secret_scan_excludes_only_the_lockfile_venv_and_tool_caches() -> None:
+    run = next(s["run"] for s in load()["jobs"]["test"]["steps"] if "detect-secrets" in str(s.get("run", "")))
+    assert "--all-files" in run and "--exclude-files" in run
+    pattern = run.split("--exclude-files", 1)[1].split("'")[1]
+    assert pattern == r"uv\.lock|\.venv|\.(mypy|ruff|pytest)_cache", "no blanket exclude of source, tests or docs"
+
+
+WAIVED = {
+    "PYSEC-2026-311", "PYSEC-2026-3813", "PYSEC-2026-3814", "PYSEC-2026-3815",  # chromadb server advisories
+    "PYSEC-2026-4403", "PYSEC-2026-4404", "PYSEC-2026-4405", "PYSEC-2026-4406",  # orjson (transitive of chromadb)
+}  # fmt: skip
+
+
+def audit_step() -> str:
+    steps = [s for s in load()["jobs"]["test"]["steps"] if "pip-audit" in str(s.get("run", ""))]
+    assert len(steps) == 1, "exactly one audit step"
+    return str(steps[0]["run"])
+
+
+def test_audit_checks_the_runtime_lockfile_not_the_project_or_dev_group() -> None:
+    run = audit_step()
+    assert "uv export" in run and "--frozen" in run and "--no-dev" in run and "--no-emit-project" in run
+    assert "--extra api" in run and "--extra ollama" in run and "--extra openai-compatible" in run
+    assert "-r " in run and "--no-deps" in run and "--disable-pip" in run
+    assert "--skip-editable" not in run  # the project itself is not in the exported file
+
+
+def test_audit_waivers_are_exactly_the_documented_ids_each_with_a_reason() -> None:
+    run = audit_step()
+    ignore_lines = [line for line in run.splitlines() if "--ignore-vuln" in line]
+    ids = [line.split("--ignore-vuln", 1)[1].split()[0] for line in ignore_lines]
+    assert sorted(ids) == sorted(WAIVED), "waive exactly the eight reviewed advisories, nothing else"
+    for line in ignore_lines:
+        reason = line.split("#", 1)[1].strip() if "#" in line else ""
+        assert len(reason) >= 15, f"every waiver needs a reason on the same line: {line!r}"
+    assert "--ignore-vuln\n" not in run and "--ignore-vuln " in run
+    assert "PYSEC" not in run.replace("--ignore-vuln PYSEC", "")  # no other ids, no blanket ignore

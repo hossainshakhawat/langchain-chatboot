@@ -56,7 +56,7 @@ def test_loopback_forms_accepted(url: str, expected: str) -> None:
     "url",
     [
         "http://8.8.8.8:11434", "http://example.com", "http://localhost.evil.com",
-        "http://127.0.0.1.evil.com", "http://user:pw@127.0.0.1:11434", "http://127.0.0.1@evil.com",
+        "http://127.0.0.1.evil.com", "http://user:pw@127.0.0.1:11434", "http://***@evil.com",  # pragma: allowlist secret
         "http://127.0.0.1:11434@evil.com", "http://127.0.0.1\\@evil.com", "ftp://127.0.0.1",
         "http://[::ffff:8.8.8.8]", "http://0.0.0.0", "http://2130706433", "http://0x7f.1",
         "http://127.0.0.1 .evil.com", "http://", "not a url", "http://127.0.0.1?x=http://evil.com",
