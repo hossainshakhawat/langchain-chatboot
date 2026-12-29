@@ -182,6 +182,7 @@ class _Run:
         self.report = IngestReport()
         self.pool: list[tuple[PendingDoc, Chunk]] = []
         self.pending: set[int] = set()  # id() of docs still waiting for vectors
+        self.seen_keys: set[str] = set()  # doc_keys already taken in this run
         self.embedded_chars = 0
         self.ingested_at = datetime.now(UTC).isoformat(timespec="seconds")
 
@@ -245,6 +246,13 @@ class _Run:
             if count_each:
                 self.report.documents_seen += 1
             try:
+                if doc.doc_key in self.seen_keys:  # same doc_id would let this row's cleanup delete the first one's
+                    raise RagError(
+                        "DUPLICATE_DOCUMENT_KEY",
+                        "Another document in this run has the same key; the first one was kept.",
+                        {"doc_key": doc.doc_key},
+                    )
+                self.seen_keys.add(doc.doc_key)
                 await self._handle_document(doc, loader.name, source.kind)
             except Exception as exc:  # noqa: BLE001
                 self.handle(exc, doc.doc_key, doc.doc_key)

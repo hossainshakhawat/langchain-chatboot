@@ -409,6 +409,34 @@ async def test_hf_200_rows_ingest_twice_second_run_is_noop(tmp_path: Path) -> No
     assert second.documents_skipped == 200 and second.documents_ingested == 0
 
 
+async def test_hf_duplicate_id_field_values_fail_the_later_row_and_keep_the_first(tmp_path: Path) -> None:
+    """PR2 review 1: two rows sharing an id_field value used to share a doc_id, and the second row's stale-chunk
+    cleanup deleted the first row's chunk (seen=2, stored=1, no failure, and every re-run rewrote it)."""
+    data = {
+        "uid": [1, 1, 2],
+        "text": [f"row {i} is about unique subject number {i} and carries enough words to be kept" for i in range(3)],
+    }
+
+    def load(path: str, **kwargs: Any) -> Any:
+        ds = Dataset.from_dict(data)
+        return ds.to_iterable_dataset() if kwargs["streaming"] else ds
+
+    cfg, store, embeddings = cfg_for(tmp_path), InMemoryStore(), CountingEmbeddings()
+    pipeline = make_pipeline(cfg, store, embeddings, load_dataset_fn=load)
+    source = Source(kind="huggingface", uri="org/name", options={"id_field": "uid", "revision": "abc"})
+    first = await run(pipeline, source)
+    assert (first.documents_seen, first.documents_ingested) == (3, 2)
+    assert [f.error.code for f in first.failures] == ["DUPLICATE_DOCUMENT_KEY"]
+    assert first.failures[0].doc_key and first.failures[0].doc_key.endswith("#id=1")
+    assert store.count() == 2, "the first row's chunk must survive"
+    texts = " ".join(c.text for c, _ in store.rows.values())
+    assert "row 0" in texts and "row 1" not in texts and "row 2" in texts  # first one wins, deterministically
+    calls, writes = embeddings.calls, store.chunks_written
+    second = await run(pipeline, source)
+    assert (embeddings.calls, store.chunks_written) == (calls, writes), "a re-run must not rewrite anything"
+    assert second.documents_skipped == 2 and len(second.failures) == 1
+
+
 async def test_langchain_adapter_e2e_ingest(tmp_path: Path) -> None:
     """A fake LangChain ``BaseLoader`` for ``.xyz`` ingests end to end through the registry and pipeline."""
     from agentic_rag.ingestion.loaders.langchain_adapter import LangChainLoaderAdapter
