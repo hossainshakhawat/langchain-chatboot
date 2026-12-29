@@ -1,0 +1,50 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Sync locked dependencies
+        run: uv sync --frozen --python ${{ matrix.python-version }} --extra api --extra ollama --extra openai-compatible
+      - name: Lint
+        run: uv run --frozen ruff check src tests
+      - name: Types
+        run: uv run --frozen mypy
+      - name: Tests (offline tier; the autouse fixture blocks non-loopback sockets)
+        run: uv run --frozen pytest -m "not live" --cov=agentic_rag --cov-report=term-missing --cov-fail-under=85
+      - name: Dependency audit
+        run: uv run --frozen pip-audit
+      - name: Secret scan
+        run: uv run --frozen detect-secrets scan --all-files --exclude-files 'uv\.lock|\.venv' > /tmp/scan.json && python3 -c "import json,sys; sys.exit(1 if json.load(open('/tmp/scan.json'))['results'] else 0)"
+
+  offline-netns:
+    # The Python fixture cannot see Rust-level code (Chroma, hf_xet). A network namespace with only loopback can.
+    # Fallback if unprivileged user namespaces are unavailable: docker run --network none (verify at implementation).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Sync locked dependencies (needs the network, so it runs before the namespace)
+        run: uv sync --frozen --python 3.12 --extra api --extra ollama --extra openai-compatible
+      - name: Allow unprivileged user namespaces (Ubuntu 24.04 restricts them)
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Tests with no network at all (default flags, loopback up)
+        run: unshare -rn bash -c 'ip link set lo up && NETNS_JOB=1 uv run --frozen --offline pytest -m "not live" -q'
+      - name: Negative control (the namespace really has no route out)
+        run: unshare -rn bash -c 'ip link set lo up && ! curl -sS --max-time 3 https://example.com'
+      - name: Telemetry probe (flags deliberately unset; a failure is a finding, not a gate)
+        continue-on-error: true
+        run: unshare -rn bash -c 'ip link set lo up && env -u ANONYMIZED_TELEMETRY -u HF_HUB_DISABLE_TELEMETRY uv run --frozen --offline python tests/netns/telemetry_probe.py'
