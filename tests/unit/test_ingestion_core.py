@@ -70,6 +70,14 @@ def test_path_traversal_rejected(tmp_path: Path) -> None:
     assert code_of(lambda: resolve_under_roots(tmp_path / "outside.txt", [root])) == "PATH_NOT_ALLOWED"
 
 
+def test_nul_byte_path_is_a_typed_rejection_not_a_crash(tmp_path: Path) -> None:
+    """QA B1: ``resolve`` raises ValueError on an embedded NUL; callers must see PATH_NOT_ALLOWED."""
+    root = tmp_path / "root"
+    root.mkdir()
+    assert code_of(lambda: resolve_under_roots(root / "a\x00b", [root])) == "PATH_NOT_ALLOWED"
+    assert code_of(lambda: resolve_under_roots(Path("a\x00b"), [root])) == "PATH_NOT_ALLOWED"
+
+
 def test_missing_path_is_not_found(tmp_path: Path) -> None:
     assert code_of(lambda: resolve_under_roots(tmp_path / "missing", [tmp_path])) == "NOT_FOUND"
 

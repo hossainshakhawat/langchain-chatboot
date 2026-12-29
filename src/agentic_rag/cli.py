@@ -104,6 +104,8 @@ def build_sources(
     """A path named on the command line is trusted: its resolved directory is the trusted root."""
     sources: list[Source] = []
     for path in paths:
+        if "\x00" in str(path):
+            raise RagError("INVALID_REQUEST", "A path contains a NUL byte.", {"field": "paths"})
         resolved = path.resolve()
         trusted = resolved if resolved.is_dir() else resolved.parent
         sources.append(Source(kind="path", uri=str(path), path=path, loader=loader, trusted_root=trusted))

@@ -34,6 +34,9 @@ MAX_BODY_BYTES = 1_000_000
 SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.\-]*:")
 STATUS = {
     "INVALID_REQUEST": 400,
+    "CONFIG_INVALID": 400,
+    "CONFIG_PROVIDER_NOT_SET": 400,
+    "PRIVACY_VIOLATION": 400,
     "UNAUTHORIZED": 401,
     "HOST_NOT_ALLOWED": 403,
     "PATH_NOT_ALLOWED": 403,
@@ -134,12 +137,17 @@ def create_app(rag: RagApp, cfg: AppConfig, *, env: Mapping[str, str] | None = N
             raise RagError("UNAUTHORIZED", "A valid bearer token is required.")
 
     async def body_of(request: Request) -> Any:
-        raw = await request.body()
-        if len(raw) > MAX_BODY_BYTES:
-            raise RagError("INVALID_REQUEST", "The request body is too large.")
+        declared = request.headers.get("content-length")
+        if declared is not None and (not declared.isdigit() or int(declared) > MAX_BODY_BYTES):
+            raise RagError("INVALID_REQUEST", "The request body is too large.", {"max_bytes": MAX_BODY_BYTES})
+        received = bytearray()
+        async for part in request.stream():  # cap while streaming: a chunked body has no Content-Length
+            received += part
+            if len(received) > MAX_BODY_BYTES:
+                raise RagError("INVALID_REQUEST", "The request body is too large.", {"max_bytes": MAX_BODY_BYTES})
         try:
-            return json.loads(raw or b"{}")
-        except ValueError:
+            return json.loads(bytes(received) or b"{}")
+        except (ValueError, RecursionError):  # RecursionError: deep nesting on Python 3.11
             raise RagError("INVALID_REQUEST", "The request body is not valid JSON.") from None
 
     def parse(model: type[M], data: Any) -> M:

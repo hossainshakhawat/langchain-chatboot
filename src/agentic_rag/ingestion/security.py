@@ -37,7 +37,7 @@ def resolve_under_roots(path: Path, roots: Iterable[Path]) -> Path:
         resolved = Path(path).resolve(strict=True)
     except FileNotFoundError:
         raise RagError("NOT_FOUND", f"Path does not exist: {Path(path).name}", {"path": str(path)}) from None
-    except (OSError, RuntimeError):
+    except (OSError, RuntimeError, ValueError):  # ValueError: embedded NUL byte
         raise _not_allowed("unresolvable", Path(path)) from None
     for root in roots:
         try:

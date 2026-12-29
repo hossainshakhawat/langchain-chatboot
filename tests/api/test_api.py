@@ -152,6 +152,91 @@ async def test_api_error_shape_and_status_mapping(tmp_path: Path) -> None:
     assert internal.status_code == 500 and code(internal) == "INTERNAL" and "secret" not in internal.text
 
 
+async def test_api_ingest_nul_byte_path_is_a_4xx_with_the_standard_error_shape(tmp_path: Path) -> None:
+    """QA B1: an embedded NUL used to surface as a 500 INTERNAL (ValueError from Path.resolve)."""
+    app, rag, _ = make_app(tmp_path)
+    async with client(app) as c:
+        response = await c.post("/ingest", json={"paths": ["a\u0000b", str(tmp_path / "inbox" / "x\u0000.txt")]})
+        slot_free = await c.post("/ingest", json={})
+    assert response.status_code in {400, 403} and code(response) in {"PATH_NOT_ALLOWED", "INVALID_REQUEST"}
+    assert set(response.json()["error"]) == {"code", "message", "details"}
+    assert slot_free.status_code == 200, "the BUSY slot must not leak"
+
+
+async def test_api_deeply_nested_json_is_400_on_every_python(tmp_path: Path) -> None:
+    """QA B2: json.loads raises RecursionError on 3.11 for deep nesting; it must map to INVALID_REQUEST."""
+    app, _, _ = make_app(tmp_path)
+    deep = b'{"question": ' + b"[" * 200_000 + b"]" * 200_000 + b"}"
+    async with client(app) as c:
+        for route in ("/query", "/ingest"):
+            response = await c.post(route, content=deep, headers={"Content-Type": "application/json"})
+            assert response.status_code == 400 and code(response) == "INVALID_REQUEST", route
+
+
+async def test_api_oversized_body_is_rejected_from_content_length_without_reading_it(tmp_path: Path) -> None:
+    app, _, _ = make_app(tmp_path)
+    reads = 0
+
+    async def receive() -> dict[str, Any]:
+        nonlocal reads
+        reads += 1
+        return {"type": "http.request", "body": b"x" * 65536, "more_body": True}
+
+    sent: list[dict[str, Any]] = []
+
+    async def send(message: dict[str, Any]) -> None:
+        sent.append(message)
+
+    scope = {
+        "type": "http", "method": "POST", "path": "/query", "raw_path": b"/query", "query_string": b"",
+        "headers": [(b"host", b"127.0.0.1:8080"), (b"content-length", b"50000000"), (b"content-type", b"application/json")],
+        "http_version": "1.1", "scheme": "http", "server": ("127.0.0.1", 8080), "client": ("127.0.0.1", 1), "root_path": "",
+    }  # fmt: skip
+    await app(scope, receive, send)
+    assert sent[0]["status"] == 400 and reads == 0
+
+
+async def test_api_oversized_chunked_body_is_cut_off_while_streaming(tmp_path: Path) -> None:
+    app, _, _ = make_app(tmp_path)
+    reads = 0
+
+    async def receive() -> dict[str, Any]:
+        nonlocal reads
+        reads += 1
+        return {"type": "http.request", "body": b"x" * 65536, "more_body": True}  # never ends: no Content-Length
+
+    sent: list[dict[str, Any]] = []
+
+    async def send(message: dict[str, Any]) -> None:
+        sent.append(message)
+
+    scope = {
+        "type": "http", "method": "POST", "path": "/query", "raw_path": b"/query", "query_string": b"",
+        "headers": [(b"host", b"127.0.0.1:8080"), (b"content-type", b"application/json")],
+        "http_version": "1.1", "scheme": "http", "server": ("127.0.0.1", 8080), "client": ("127.0.0.1", 1), "root_path": "",
+    }  # fmt: skip
+    await app(scope, receive, send)
+    assert sent[0]["status"] == 400 and reads < 40  # 1 MB cap / 64 KiB chunks, then it stops reading
+
+
+async def test_api_config_and_privacy_errors_are_not_a_bare_500(tmp_path: Path) -> None:
+    """ARCH R1 minor: a lazily built model that fails (privacy, config, provider) maps to a documented status."""
+    app, rag, _ = make_app(tmp_path)
+    for raised, status in (
+        (RagError("PRIVACY_VIOLATION", "bad endpoint", {"kind": "endpoint"}), 400),
+        (RagError("CONFIG_INVALID", "bad config", {"field": "models.chat.api_key_env"}), 400),
+        (RagError("CONFIG_PROVIDER_NOT_SET", "no provider", {"field": "models.chat.provider"}), 400),
+    ):
+
+        async def boom(*a: Any, _e: RagError = raised, **k: Any) -> Any:
+            raise _e
+
+        rag.query = boom  # type: ignore[method-assign]
+        async with client(app) as c:
+            response = await c.post("/query", json={"question": "q?"})
+        assert response.status_code == status and code(response) == raised.code, raised.code
+
+
 async def test_api_allows_loopback_host_with_port(tmp_path: Path) -> None:
     app, _, _ = make_app(tmp_path)
     async with client(app) as c:
