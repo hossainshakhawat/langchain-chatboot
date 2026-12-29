@@ -38,6 +38,7 @@ class FakeServer:
 
     def __init__(self, responder: Responder = embeddings_responder) -> None:
         self.requests: list[str] = []
+        self.bodies: list[dict[str, Any]] = []
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -45,6 +46,10 @@ class FakeServer:
                 length = int(self.headers.get("Content-Length") or 0)
                 body = self.rfile.read(length) if length else b""
                 outer.requests.append(self.path)
+                try:
+                    outer.bodies.append(json.loads(body) if body else {})
+                except ValueError:
+                    outer.bodies.append({})
                 status, headers, payload = responder(self.path, body)
                 self.send_response(status)
                 for key, value in headers.items():
@@ -78,5 +83,28 @@ class FakeServer:
 def redirecting_to(target_url: str) -> Responder:
     def respond(path: str, body: bytes) -> tuple[int, dict[str, str], bytes]:
         return 307, {"Location": f"{target_url}{path}"}, b""
+
+    return respond
+
+
+def chat_responder(answer: Callable[[dict[str, Any]], str], *, fail_chat: int | None = None) -> Responder:
+    """Embeddings as above plus Ollama ``/api/chat`` (NDJSON stream). ``fail_chat`` answers chat with that status."""
+
+    def respond(path: str, body: bytes) -> tuple[int, dict[str, str], bytes]:
+        if not path.endswith("/api/chat"):
+            return embeddings_responder(path, body)
+        if fail_chat is not None:
+            return fail_chat, {"Content-Type": "application/json"}, b'{"error": "model server busy"}'
+        payload = json.loads(body or b"{}")
+        text = answer(payload)
+        stamp = "2026-12-29T00:00:00Z"
+        lines = [
+            {"model": "m", "created_at": stamp, "message": {"role": "assistant", "content": text}, "done": False},
+            {
+                "model": "m", "created_at": stamp, "message": {"role": "assistant", "content": ""}, "done": True,
+                "done_reason": "stop", "prompt_eval_count": 12, "eval_count": 7,
+            },
+        ]  # fmt: skip
+        return 200, {"Content-Type": "application/x-ndjson"}, ("\n".join(json.dumps(x) for x in lines) + "\n").encode()
 
     return respond

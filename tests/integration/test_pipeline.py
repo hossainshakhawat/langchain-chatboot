@@ -370,6 +370,23 @@ async def test_hf_200_rows_ingest_twice_second_run_is_noop(tmp_path: Path) -> No
     assert second.documents_skipped == 200 and second.documents_ingested == 0
 
 
+async def test_langchain_adapter_e2e_ingest(tmp_path: Path) -> None:
+    """A fake LangChain ``BaseLoader`` for ``.xyz`` ingests end to end through the registry and pipeline."""
+    from agentic_rag.ingestion.loaders.langchain_adapter import LangChainLoaderAdapter
+    from tests.plugin_fixtures import FakeXyzBaseLoader
+
+    inbox = tmp_path / "inbox"
+    inbox.mkdir()
+    (inbox / "records.xyz").write_text("first record line with enough text to be kept\nsecond record line also long enough\n")
+    cfg = cfg_for(tmp_path)
+    registry = default_registry(cfg.ingest)
+    registry.register(LangChainLoaderAdapter("fakexyz", (".xyz",), lambda path: FakeXyzBaseLoader(path)))
+    store = InMemoryStore()
+    report = await run(make_pipeline(cfg, store, CountingEmbeddings(), registry=registry), named(inbox))
+    assert report.failures == [] and report.documents_ingested == 1 and store.count() >= 1
+    assert {c.metadata["loader"] for c, _ in store.rows.values()} == {"fakexyz"}
+
+
 async def test_hf_failure_is_a_typed_source_failure(tmp_path: Path) -> None:
     def broken(path: str, **kwargs: Any) -> Any:
         raise ConnectionError("no route")

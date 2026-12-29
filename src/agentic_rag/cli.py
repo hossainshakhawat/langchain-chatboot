@@ -20,7 +20,7 @@ from agentic_rag.config.schema import AppConfig
 from agentic_rag.errors import RagError
 from agentic_rag.ingestion.loaders.base import Source
 from agentic_rag.observability.logging import configure_logging
-from agentic_rag.types import ChunkingOverrides
+from agentic_rag.types import ChunkingOverrides, QueryResult
 
 USAGE_CODES = frozenset(
     {
@@ -170,6 +170,56 @@ def ingest(
     code = guarded(ctx, run)
     if code:
         raise typer.Exit(code)
+
+
+# ---------------------------------------------------------------------- query
+
+
+def parse_filters(items: Sequence[str]) -> dict[str, str] | None:
+    """``--filter KEY=VALUE`` (repeatable). Keys are whitelisted later by ``RagApp.query``."""
+    filters: dict[str, str] = {}
+    for item in items:
+        key, sep, value = item.partition("=")
+        if not sep or not key.strip() or not value:
+            raise RagError("INVALID_REQUEST", f"Filter {item!r} must look like KEY=VALUE.", {"field": "filters"})
+        filters[key.strip()] = value
+    return filters or None
+
+
+@app.command()
+def query(
+    ctx: typer.Context,
+    question: str = typer.Argument(..., help="The question to answer from the indexed documents."),
+    max_agents: int | None = typer.Option(None, "--max-agents", help="Concurrent retrieval agents (capped by config)."),
+    top_k: int | None = typer.Option(None, "--top-k", help="Chunks retrieved per sub-question."),
+    filter_: list[str] = typer.Option([], "--filter", help="KEY=VALUE metadata filter (repeatable, whitelisted keys)."),
+    trace: bool = typer.Option(False, "--trace", help="Include per-agent results."),
+) -> None:
+    """Run the graph once: the answer, then numbered sources."""
+    settings: Settings = ctx.obj
+
+    def run() -> QueryResult:
+        cfg = startup(settings)
+        filters = parse_filters(filter_)
+        rag = RagApp.build(cfg)
+        return asyncio.run(
+            rag.query(question, max_agents=max_agents, top_k=top_k, filters=filters, include_trace=trace)
+        )
+
+    result = guarded(ctx, run)
+    if settings.json_mode:
+        typer.echo(result.model_dump_json())
+        return
+    typer.echo(result.answer)
+    if result.answer_mode == "llm" and result.citations:
+        typer.echo("\nSources:")
+        for citation in result.citations:
+            page = f" (p. {citation.page})" if citation.page is not None else ""
+            typer.echo(f"[{citation.n}] {citation.source}{page}")
+    if result.status == "extractive_fallback":
+        typer.echo("note: excerpts only; the model did not produce an answer in time.", err=True)
+    if result.degraded:
+        typer.echo("note: degraded result (some steps failed, were skipped, or used a fallback).", err=True)
 
 
 # ---------------------------------------------------------------------- config

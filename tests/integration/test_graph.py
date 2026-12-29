@@ -285,7 +285,7 @@ async def test_agent_crash_is_isolated_from_siblings() -> None:
     assert failed.error is not None and failed.error.code == "AGENT_CRASH" and "boom" not in failed.error.message
 
 
-async def test_all_agents_failed_raises_error_without_inventing_an_answer() -> None:
+async def test_all_agents_failed_raises_error() -> None:
     synth = ScriptedChatModel()
 
     class Down(InMemoryStore):

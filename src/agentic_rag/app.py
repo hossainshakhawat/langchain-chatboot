@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
@@ -13,6 +14,8 @@ from agentic_rag.config.privacy import enforce_privacy, set_telemetry_env
 from agentic_rag.config.rules import validate_runtime
 from agentic_rag.config.schema import AppConfig
 from agentic_rag.errors import RagError
+from agentic_rag.graph.build import GraphDeps, build_graph
+from agentic_rag.graph.run import run_query
 from agentic_rag.ingestion.loaders.base import Source
 from agentic_rag.ingestion.pipeline import IngestionPipeline, Progress
 from agentic_rag.ingestion.registry import LoaderRegistry, default_registry
@@ -21,9 +24,10 @@ from agentic_rag.llm import build_chat_models, build_embeddings
 from agentic_rag.runtime import UsageTracker
 from agentic_rag.store.base import ChunkStore
 from agentic_rag.store.chroma import ChromaChunkStore
-from agentic_rag.types import ChunkingOverrides, IngestReport
+from agentic_rag.types import ChunkingOverrides, IngestReport, QueryResult, Scalar
 
 log = structlog.get_logger("agentic_rag.app")
+MAX_TOP_K = 100
 
 
 class RagApp:
@@ -38,10 +42,12 @@ class RagApp:
         embeddings: Embeddings | None,
         chat_models: Mapping[str, BaseChatModel] | None,
         load_dataset_fn: Callable[..., Any] | None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.cfg = cfg
         self.store = store
         self.registry = registry
+        self.clock = clock
         self._embeddings = embeddings
         self._chat_models = dict(chat_models) if chat_models is not None else None
         self.load_dataset_fn = load_dataset_fn
@@ -116,3 +122,57 @@ class RagApp:
         if not root.exists():
             raise RagError("NOT_FOUND", f"allowed_roots entry does not exist: {root}", {"path": str(root)})
         return Source(kind="path", uri=str(root), path=root, trusted_root=root.resolve())
+
+    def _validate_query(
+        self, question: str, max_agents: int | None, top_k: int | None, filters: Mapping[str, Scalar] | None
+    ) -> None:
+        limits = self.cfg.limits
+        if not question.strip():
+            raise RagError("INVALID_REQUEST", "The question is empty.", {"field": "question"})
+        if len(question) > limits.max_question_chars:
+            raise RagError(
+                "INVALID_REQUEST",
+                f"The question is longer than {limits.max_question_chars} characters.",
+                {"field": "question", "max_question_chars": limits.max_question_chars},
+            )
+        if top_k is not None and not 1 <= top_k <= MAX_TOP_K:
+            raise RagError("INVALID_REQUEST", f"top_k must be between 1 and {MAX_TOP_K}.", {"field": "top_k"})
+        if max_agents is not None and max_agents < 1:
+            raise RagError("INVALID_REQUEST", "max_agents must be at least 1.", {"field": "max_agents"})
+        for key in filters or {}:
+            if key not in self.cfg.retrieval.filterable_keys:
+                raise RagError(
+                    "INVALID_REQUEST",
+                    f"Filter key {key!r} is not allowed. Allowed: {', '.join(self.cfg.retrieval.filterable_keys)}.",
+                    {"field": "filters", "key": key},
+                )
+
+    async def query(
+        self,
+        question: str,
+        *,
+        max_agents: int | None = None,
+        top_k: int | None = None,
+        filters: Mapping[str, Scalar] | None = None,
+        model_overrides: Mapping[str, Mapping[str, Any]] | None = None,
+        include_trace: bool = False,
+    ) -> QueryResult:
+        self._validate_query(question, max_agents, top_k, filters)
+        # Overrides are built (and guarded) before anything runs; injected models are trusted as they are.
+        chat_models = build_chat_models(self.cfg, model_overrides) if model_overrides else self.chat_models
+        deps = GraphDeps(
+            cfg=self.cfg,
+            store=self.store,
+            embeddings=self.embeddings,
+            chat_models=chat_models,
+            clock=self.clock,
+        )
+        return await run_query(
+            build_graph(deps),
+            deps,
+            question,
+            filters=dict(filters) if filters else None,
+            top_k=top_k,
+            max_agents=max_agents,
+            include_trace=include_trace,
+        )
