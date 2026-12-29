@@ -1,0 +1,9 @@
+Lighthouse Keeper Rota (synthetic fixture)
+
+The Cape Marrow lighthouse is staffed by three keepers who rotate every two weeks. The head keeper is responsible for the lamp log, the second keeper for the fog signal, and the third keeper for the supply boat schedule.
+
+The supply boat arrives on the first and third Thursday of each month. If the sea state is above five, the boat waits in the harbour and the keepers use the emergency rations stored in the blue locker. Emergency rations last nine days for three people.
+
+The fog signal is tested every evening at dusk for thirty seconds. The test is logged with the wind direction. The signal horn is serviced once a year by the mainland crew, usually in March.
+
+Visitors are welcome on Saturdays between ten and four. Groups larger than eight must write ahead. Children must stay behind the yellow rope on the gallery. Photography is allowed everywhere except inside the lamp room while the lamp is lit.
