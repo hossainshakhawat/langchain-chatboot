@@ -97,10 +97,14 @@ class HuggingFaceDatasetLoader:
         except Exception as exc:  # noqa: BLE001 - library errors are mapped to typed codes
             raise map_hub_error(exc) from None
 
+    def validate_source(self, source: Source) -> HuggingFaceLoaderConfig:
+        """Everything that can be checked without the Hub: id and options. The pipeline calls this before a reset."""
+        validate_dataset_id(source.uri)
+        return self._options(source)
+
     def load(self, source: Source, limits: LoaderLimits) -> Iterator[RawDocument]:
         dataset = source.uri
-        validate_dataset_id(dataset)
-        opts = self._options(source)
+        opts = self.validate_source(source)
         if not opts.revision:
             log.warning("hf_revision_unpinned", dataset=dataset, note="row keys are stable only for a pinned revision")
         revision = opts.revision or "main"

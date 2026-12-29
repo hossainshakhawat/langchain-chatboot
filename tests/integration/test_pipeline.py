@@ -344,6 +344,12 @@ async def test_reset_with_invalid_input_leaves_the_existing_index_intact(tmp_pat
             await run(pipeline, source, reset=True)
         assert info.value.code == code
         assert store.count() == before, code
+    # ARCH R2 M1: invalid HF *options* are run-level input errors too (empty text_fields, bad split, max_rows 0).
+    for options in ({"text_fields": []}, {"split": "train[:5]"}, {"split": "bad split"}, {"max_rows": 0}, {"skip_rows": -1}):
+        with pytest.raises(RagError) as info:
+            await run(pipeline, Source(kind="huggingface", uri="org/name", options=options), reset=True)
+        assert info.value.code == "CONFIG_INVALID", options
+        assert store.count() == before, options
     tight = make_pipeline(cfg_for(tmp_path, ingest={"max_files_per_run": 1}), store, CountingEmbeddings())
     with pytest.raises(RagError) as info:
         await run(tight, named(inbox), reset=True)

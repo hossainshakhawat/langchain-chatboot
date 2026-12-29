@@ -20,7 +20,7 @@ from agentic_rag.config.rules import effective_chunking
 from agentic_rag.config.schema import AppConfig
 from agentic_rag.errors import BudgetExceeded, RagError
 from agentic_rag.ingestion.loaders.base import DocumentLoader, LoaderLimits, RawDocument, Source
-from agentic_rag.ingestion.loaders.hf_dataset import HuggingFaceDatasetLoader, validate_dataset_id
+from agentic_rag.ingestion.loaders.hf_dataset import HuggingFaceDatasetLoader
 from agentic_rag.ingestion.registry import LoaderRegistry
 from agentic_rag.ingestion.security import check_no_overlap, discover_files, resolve_under_roots
 from agentic_rag.ingestion.splitting import split_document
@@ -117,7 +117,8 @@ class IngestionPipeline:
         data_dir = self.cfg.app.data_dir
         for source in sources:
             if source.kind == "huggingface":
-                validate_dataset_id(source.uri)  # same check the loader makes, but before any reset
+                # Same checks the loader makes (id and options), but before any reset; Hub-side failures cannot be.
+                HuggingFaceDatasetLoader(self.cfg.ingest.loaders.huggingface).validate_source(source)
                 items.append(_Item(source))
                 continue
             if source.path is None:

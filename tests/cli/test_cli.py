@@ -61,6 +61,20 @@ def test_cli_nul_byte_path_is_a_clean_usage_error(tmp_path: Path) -> None:
     assert info.value.code == "INVALID_REQUEST"
 
 
+def test_cli_reset_with_invalid_hf_options_keeps_the_index(tmp_path: Path) -> None:
+    """ARCH R2 M1 via the CLI flags: --hf-split and --hf-limit 0 are rejected before --reset wipes anything."""
+    with FakeServer() as server:
+        config = write_config(tmp_path, server.url)
+        assert rag(config, "ingest", str(CORPUS)).exit_code == 0
+        embedded = embed_calls(server)
+        for flags in (["--hf-split", "bad split"], ["--hf-limit", "0"]):
+            result = rag(config, "ingest", "--reset", "--hf", "org/name", *flags)
+            assert result.exit_code == 2 and err(result)["code"] == "CONFIG_INVALID", flags
+        again = rag(config, "ingest", str(CORPUS))
+        assert again.exit_code == 0 and json.loads(again.stdout)["documents_skipped"] == 3
+        assert embed_calls(server) == embedded, "the index survived: nothing needed re-embedding"
+
+
 def test_ingest_corpus_then_reingest_makes_zero_embedding_calls(tmp_path: Path) -> None:
     with FakeServer() as server:
         config = write_config(tmp_path, server.url)
