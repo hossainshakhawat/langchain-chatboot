@@ -316,7 +316,7 @@ Checked on 2026-12-29 with small throwaway scripts on Linux x86_64 with network 
 | Id | Claim | Result (same on 3.11, 3.12, 3.13) |
 |---|---|---|
 | S1a | `max_concurrency` throttles `Send` fan-out (8 tasks, peak counted at node entry and exit) | cap 2 → peak 2, cap 1 → 1, none → 8. **Observed, not documented** (RK2) |
-| S1b | A node `TimeoutPolicy` counts queue wait (`run_timeout=0.5`, N=1, four 0.3 s tasks) | `NodeTimeoutError` at 0.50 s |
+| S1b | A node `TimeoutPolicy` counts queue wait (`run_timeout=0.5`, N=1, four 0.3 s tasks) | Originally `NodeTimeoutError` at 0.50 s; **not reproduced** on langgraph 1.3.6 (Python 3.11 and 3.12: finished in about 1.2 s, no error). Queue-wait behaviour is version-dependent; the design relies on neither (S1c) |
 | S1c, S1d | A raising `Send` branch fails the whole `ainvoke`; `input_schema`, `output_schema`, `context_schema`, `Runtime`, `ainvoke(context=)`, `draw_mermaid` work as used | confirmed |
 | S1e | Minimum completing `recursion_limit` (stub graph, M=3, R = 0, 1, 2, 5) | 6, 10, 14, 26 = `4R+6` (a reviewer got the same on 3.14) |
 | S2, S2b, S2c | Chroma: same-id upsert overwrites; another space on reopen ignored; direct `chromadb` gives cosine distances; `where={}` and a two-key `where` raise `ValueError`; `get_max_batch_size()` 5461, a 5462-id upsert raises `InternalError`; 1-character collection name rejected; `langchain-chroma`'s by-vector relevance returned raw distance | confirmed |

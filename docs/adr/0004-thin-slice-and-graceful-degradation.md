@@ -16,7 +16,7 @@ Programming errors (`INTERNAL`) are never masked.
 
 ## Alternatives
 - A LangGraph checkpointer: persistence for one list.
-- Per-node timeouts: see ADR-0001 (S1b).
+- Per-node timeouts: rejected because a raising branch fails the whole query (S1c); see ADR-0001 for the S1b amendment.
 
 ## Consequences
 `QueryResult` carries `answer_mode` (`llm` or `extractive`) and `deadline_hit` (`none`, `soft`, `hard`); there is no

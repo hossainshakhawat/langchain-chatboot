@@ -106,7 +106,7 @@ The plan went through four independent architecture-review rounds, each ending "
 
 | Id | Finding (short) | What the plan does |
 |---|---|---|
-| R1-B1 | Node-level timeout contradicted crash isolation | No node `TimeoutPolicy` (S1b), Execution policy (AGENT.md) |
+| R1-B1 | Node-level timeout contradicted crash isolation | No node `TimeoutPolicy` (S1c; S1b not reproduced on 1.3.6), Execution policy (AGENT.md) |
 | R1-B2 | Secret-key regex rejected the shipped example | Whole-name rule plus value patterns, Config mechanics (TECH_STACK.md) |
 | R1-M1, R1-M2 | "N agents" is per query; gate wait sat inside the attempt timeout | Per-query `max_concurrency` [Fan-out model](AGENT.md#fan-out); gate outside the step timeout, Execution policy (AGENT.md), A.1 |
 | R1-M3, R1-M4, R1-M11 | Single writer, incomplete fingerprints, unbacked recovery claim | Documented in M1; lock, `config_fingerprint`, `--reindex` in A.2 |

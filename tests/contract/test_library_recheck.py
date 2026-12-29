@@ -1,7 +1,8 @@
 """Library re-check gate (PLAN M1.0 gate; run before M1.7 and again before M1.10).
 
 S1a: ``max_concurrency`` throttles ``Send`` fan-out (observed, not documented: RK2).
-S1b: a node ``TimeoutPolicy`` is a real wall-clock bound for a running node.
+S1b: a node ``TimeoutPolicy`` is a real wall-clock bound for a running node (the ledger's original claim that queue
+wait also counts did not reproduce; see the FINDING below and docs/STATUS.md).
 S1c: a raising ``Send`` branch fails the whole ``ainvoke`` (so agents must return failure results).
 
 FINDING (recorded in docs/STATUS.md): the spike in TECH_STACK says queue wait counts against a node

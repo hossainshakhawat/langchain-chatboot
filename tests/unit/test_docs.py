@@ -35,6 +35,24 @@ def test_adr_five_states_the_guarantee_precisely() -> None:
     assert "never sends text to a non-loopback endpoint" in text and "OLLAMA_NO_CLOUD" in text
 
 
+def test_s1b_is_recorded_as_not_reproduced_and_no_doc_asserts_the_stale_reason() -> None:
+    """ARCH R1 M2: queue wait did NOT count against a node timeout on langgraph 1.3.6; the decision rests on S1c."""
+    status = (REPO / "docs" / "STATUS.md").read_text(encoding="utf-8")
+    assert "S1b" in status and "not reproduced" in status and "1.3.6" in status
+    ledger = (REPO / "docs" / "TECH_STACK.md").read_text(encoding="utf-8")
+    row = next(line for line in ledger.splitlines() if line.startswith("| S1b"))
+    assert "not reproduced" in row and "NodeTimeoutError at 0.50 s |" not in row
+    agent = (REPO / "docs" / "AGENT.md").read_text(encoding="utf-8")
+    line = next(ln for ln in agent.splitlines() if ln.startswith("- **No node-level timeout"))
+    assert "S1c" in line and "because queue wait counts" not in line
+    adr4 = next(p for p in ADRS if p.name.startswith("0004")).read_text(encoding="utf-8")
+    assert "see ADR-0001 (S1b)" not in adr4 and "S1c" in adr4
+    process = (REPO / "docs" / "PROCESS.md").read_text(encoding="utf-8")
+    assert "No node `TimeoutPolicy` (S1b)" not in process
+    recheck = (REPO / "tests" / "contract" / "test_library_recheck.py").read_text(encoding="utf-8")
+    assert "recorded in docs/STATUS.md" in recheck  # the comment is now true because of the asserts above
+
+
 def test_readme_states_the_deployment_requirements() -> None:
     readme = (REPO / "README.md").read_text(encoding="utf-8")
     for needle in (
