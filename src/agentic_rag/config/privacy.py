@@ -1,0 +1,201 @@
+"""Privacy guard (TECH_STACK: Privacy guard). ``check_endpoint`` is the only gate.
+
+No DNS lookups happen here: a host is accepted by its literal form only.
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import os
+import re
+from typing import Literal
+from urllib.parse import urlsplit
+
+import structlog
+
+from agentic_rag.config.schema import (
+    AppConfig,
+    ModelSpec,
+    PrivacyConfig,
+)
+from agentic_rag.errors import RagError
+
+TRACING_VARS = (
+    "LANGCHAIN_TRACING_V2",
+    "LANGSMITH_TRACING",
+    "LANGCHAIN_TRACING",
+    "LANGSMITH_TRACING_V2",
+)
+PROXY_VARS = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "OPENAI_PROXY")
+LOCAL_PROVIDERS = ("ollama", "openai_compatible", "huggingface_local")
+OLLAMA_DEFAULT_URL = "http://127.0.0.1:11434"
+_FORBIDDEN_CHARS = re.compile(r"[\s\x00-\x1f\x7f]")
+
+log = structlog.get_logger("agentic_rag.privacy")
+
+
+def _violation(kind: str, message: str, **details: object) -> RagError:
+    return RagError("PRIVACY_VIOLATION", message, {"kind": kind, **details})
+
+
+def _parse_ip(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return None
+    # An IPv4-mapped literal is judged by its embedded IPv4 address (ipaddress differs by version).
+    mapped = getattr(ip, "ipv4_mapped", None)
+    return mapped if mapped is not None else ip
+
+
+def _is_lan(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    return (
+        (ip.is_private or ip.is_link_local)
+        and not ip.is_loopback
+        and not ip.is_unspecified
+        and not ip.is_multicast
+    )
+
+
+def validate_allowed_hosts(privacy: PrivacyConfig) -> None:
+    """``allowed_hosts`` may only list exact private-network IP literals."""
+    for entry in privacy.allowed_hosts:
+        ip = _parse_ip(entry.strip("[]"))
+        if ip is None or not _is_lan(ip):
+            raise _violation(
+                "endpoint",
+                "privacy.allowed_hosts accepts only exact private-network IP literals.",
+                field="privacy.allowed_hosts",
+            )
+
+
+def _check_url(url: str, privacy: PrivacyConfig, field: str | None) -> str:
+    def bad(reason: str) -> RagError:
+        details: dict[str, object] = {"reason": reason}
+        if field:
+            details["field"] = field
+        return _violation(
+            "endpoint",
+            f"Model endpoint rejected ({reason}). Only loopback hosts are accepted.",
+            **details,
+        )
+
+    if _FORBIDDEN_CHARS.search(url):
+        raise bad("whitespace or control characters")
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:
+        raise bad("malformed URL or port") from None
+    if parts.scheme not in ("http", "https"):
+        raise bad("scheme must be http or https")
+    if parts.username is not None or parts.password is not None or "@" in parts.netloc:
+        raise bad("credentials in URL")
+    if parts.query or parts.fragment:
+        raise bad("query or fragment in URL")
+    host = parts.hostname
+    if not host:
+        raise bad("no host")
+    if port is not None and not 1 <= port <= 65535:
+        raise bad("port out of range")
+
+    if host == "localhost":
+        out_host = "127.0.0.1"
+    else:
+        ip = _parse_ip(host)
+        if ip is None:
+            raise bad("host is not localhost or an IP literal")  # no DNS lookups, ever
+        if ip.is_loopback:
+            out_host = str(ip)
+        elif _is_lan(ip) and str(ip) in {h.strip("[]") for h in privacy.allowed_hosts}:
+            out_host = str(ip)
+        else:
+            raise bad("host is not loopback")
+    if ":" in out_host:
+        out_host = f"[{out_host}]"
+    netloc = out_host if port is None else f"{out_host}:{port}"
+    return f"{parts.scheme}://{netloc}{parts.path}"
+
+
+def check_endpoint(spec: ModelSpec, privacy: PrivacyConfig, *, field: str | None = None) -> str | None:
+    """Validate one model spec; return the normalised base URL (None for in-process models)."""
+    provider = spec.provider
+    model = spec.model.strip().lower()
+    remote_ok = privacy.allow_remote_providers
+    if provider not in LOCAL_PROVIDERS and not remote_ok:
+        raise _violation(
+            "provider",
+            f"Provider {provider!r} is not a local provider. Allowed: {', '.join(LOCAL_PROVIDERS)}.",
+            **({"field": field} if field else {}),
+        )
+    if model.endswith(("-cloud", ":cloud")):
+        raise _violation(
+            "model",
+            "Cloud model tags (-cloud, :cloud) would forward text off this machine.",
+            **({"field": field} if field else {}),
+        )
+    if provider == "huggingface_local":
+        return None
+    if spec.base_url is None:
+        if provider == "ollama":
+            return OLLAMA_DEFAULT_URL
+        if provider == "openai_compatible":
+            raise RagError(
+                "CONFIG_INVALID",
+                "openai_compatible requires base_url (a server on this machine).",
+                {"field": f"{field}.base_url" if field else "base_url"},
+            )
+        return None  # remote provider allowed by the unsupported escape hatch
+    if remote_ok:
+        return spec.base_url
+    return _check_url(spec.base_url, privacy, field and f"{field}.base_url")
+
+
+def role_spec(cfg: AppConfig, role: Literal["dispatcher", "synthesizer"]) -> ModelSpec:
+    """The effective chat spec for a role: ``models.chat`` with the role's overrides on top."""
+    override = getattr(cfg.models.roles, role)
+    data = cfg.models.chat.model_dump()
+    for key, value in override.model_dump().items():
+        if value is not None:
+            data[key] = value
+    return ModelSpec.model_validate(data)
+
+
+def tracing_enabled_value(value: str | None) -> bool:
+    return value is not None and value.strip().lower() not in ("", "false", "0")
+
+
+def enforce_privacy(cfg: AppConfig) -> None:
+    """Run every guard rule over the final merged config and the environment."""
+    privacy = cfg.privacy
+    validate_allowed_hosts(privacy)
+    check_endpoint(cfg.models.chat, privacy, field="models.chat")
+    check_endpoint(cfg.models.embeddings, privacy, field="models.embeddings")
+    for role in ("dispatcher", "synthesizer"):
+        check_endpoint(role_spec(cfg, role), privacy, field=f"models.roles.{role}")
+    if privacy.allow_remote_providers:
+        log.warning("remote_egress_enabled", note="unsupported escape hatch; remote path untested")
+    else:
+        for var in TRACING_VARS:
+            if tracing_enabled_value(os.environ.get(var)):
+                raise _violation(
+                    "tracing",
+                    f"{var} enables remote tracing, which would send prompts off this machine.",
+                    variable=var,
+                )
+    proxies = [v for v in PROXY_VARS if os.environ.get(v) or os.environ.get(v.lower())]
+    if proxies:
+        log.warning("proxy_environment_ignored", variables=proxies)
+    log.info("privacy_guard_passed")
+
+
+def set_telemetry_env(cfg: AppConfig) -> None:
+    """Switch library telemetry off. Call before importing chromadb / huggingface libraries."""
+    os.environ["ANONYMIZED_TELEMETRY"] = "False"
+    os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
+    os.environ["DO_NOT_TRACK"] = "1"
+    for var in TRACING_VARS:
+        os.environ[var] = "false"
+    if cfg.privacy.offline:
+        os.environ["HF_HUB_OFFLINE"] = "1"
+        os.environ["HF_DATASETS_OFFLINE"] = "1"
