@@ -122,6 +122,20 @@ def test_merge_final_order_is_score_then_chunk_id_and_ignores_failed_agents() ->
     assert [c.chunk_id for c in merge_context(results, max_chunks=10, max_tokens=10_000)] == ["top", "m", "z"]
 
 
+def test_merge_skips_an_over_budget_chunk_and_keeps_smaller_later_ones() -> None:
+    """PR2 review 4: the first chunk alone over the cap used to empty the context (and the synthesizer abstained)."""
+    huge, small = chunk("huge", 0.9, "x" * 40_000), chunk("small", 0.5, "y" * 400)
+    merged = merge_context([result(0, huge, small)], max_chunks=5, max_tokens=6000)
+    assert [c.chunk_id for c in merged] == ["small"]
+    # a big chunk in the middle of one queue does not hide the smaller ones from other queues
+    mid = merge_context(
+        [result(0, chunk("a", 0.9, "x" * 400), huge), result(1, chunk("b", 0.8, "x" * 400))], max_chunks=5, max_tokens=250
+    )
+    assert [c.chunk_id for c in mid] == ["a", "b"]
+    # nothing fits: still empty, so the synthesizer abstains without a model call
+    assert merge_context([result(0, huge)], max_chunks=5, max_tokens=6000) == []
+
+
 def test_merge_respects_the_token_budget_and_skips_graded_irrelevant_chunks() -> None:
     big = "x" * 400  # about 100 tokens each
     results = [result(0, *[chunk(f"c{i}", 0.9 - i * 0.1, big) for i in range(5)])]

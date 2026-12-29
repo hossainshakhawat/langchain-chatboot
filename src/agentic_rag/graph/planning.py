@@ -54,7 +54,7 @@ def merge_context(results: Sequence[AgentResult], *, max_chunks: int, max_tokens
                 continue
             cost = max(1, len(queue[rank].text) // 4)
             if tokens + cost > max_tokens:
-                return sorted(selected, key=lambda c: (-c.score, c.chunk_id))
+                continue  # skip this chunk; smaller ones further down may still fit (nothing fits -> empty -> abstain)
             selected.append(queue[rank])
             tokens += cost
         rank += 1
