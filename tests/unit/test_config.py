@@ -341,6 +341,29 @@ def test_empty_rag_env_value_is_not_reported_as_invalid_json(tmp_path: Path) -> 
         env_overrides({"RAG_INGEST__ALLOWED_ROOTS": "[oops"})
 
 
+def test_env_override_max_retries_zero_string_is_accepted_only_as_exactly_0(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """QA R5 N11: env values are strings, so RAG_MODELS__CHAT__MAX_RETRIES=0 was rejected ('Input should be 0')."""
+    from agentic_rag.config.loading import env_overrides
+
+    assert env_overrides({"RAG_MODELS__CHAT__MAX_RETRIES": " 0 "})["models"]["chat"]["max_retries"] == 0
+    base = write_yaml(tmp_path, config_dict())
+    for name, read in (
+        ("RAG_MODELS__CHAT__MAX_RETRIES", lambda c: c.models.chat.max_retries),
+        ("RAG_MODELS__EMBEDDINGS__MAX_RETRIES", lambda c: c.models.embeddings.max_retries),
+        ("RAG_MODELS__ROLES__DISPATCHER__MAX_RETRIES", lambda c: c.models.roles.dispatcher.max_retries),
+    ):
+        monkeypatch.setenv(name, "0")
+        cfg = load_config(base)
+        assert read(cfg) == 0 and type(read(cfg)) is int, name
+        for bad in ("0.0", "false", "true", "1", "00", "-0", ""):
+            monkeypatch.setenv(name, bad)
+            with expect("CONFIG_INVALID"):
+                load_config(base)
+        monkeypatch.delenv(name)
+
+
 def test_max_retries_rejects_floats_and_booleans_that_equal_zero(tmp_path: Path) -> None:
     """QA R4 N9: Literal[0] accepted 0.0 and false in lax mode, so the pin was only half a pin."""
     for bad in (0.0, False, True, 1, 0.5):

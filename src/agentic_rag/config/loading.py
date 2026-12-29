@@ -59,7 +59,10 @@ def env_overrides(environ: Mapping[str, str]) -> dict[str, Any]:
             if not isinstance(node, dict):
                 break
         else:
-            node[path[-1]] = _env_value(raw)
+            value = _env_value(raw)
+            if path[-1] == "max_retries" and raw.strip() == "0":  # retries are pinned to the integer 0; env is text
+                value = 0
+            node[path[-1]] = value
     return out
 
 
