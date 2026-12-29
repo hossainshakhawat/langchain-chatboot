@@ -50,8 +50,14 @@ class LoaderRegistry:
         try:
             with path.open("rb") as handle:
                 head = handle.read(8192)
-        except OSError:
-            raise RagError("NOT_FOUND", f"File cannot be read: {path.name}", {"path": str(path)}) from None
+        except FileNotFoundError:
+            raise RagError("NOT_FOUND", f"File does not exist: {path.name}", {"path": str(path)}) from None
+        except OSError:  # PermissionError and friends: the file is there but this process may not read it
+            raise RagError(
+                "PATH_NOT_ALLOWED",
+                f"Path is not allowed (unreadable file): {path.name}",
+                {"reason": "unreadable file", "path": str(path)},
+            ) from None
         extension = path.suffix.lower()
         by_extension = next((ld for ld in self._loaders if extension in ld.extensions), None)
         if by_extension is not None:

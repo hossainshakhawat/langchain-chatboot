@@ -83,6 +83,39 @@ def test_text_loader_enforces_size_limits(tmp_path: Path) -> None:
     assert code_of(lambda: load_one(TextLoader(), big, few_chars)) == "FILE_TOO_LARGE"
 
 
+def test_unreadable_file_is_a_permission_style_failure_not_not_found(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """QA R4 N7: a file the process cannot read (mode 000) was reported as NOT_FOUND."""
+    import os
+
+    target = tmp_path / "locked.txt"
+    target.write_text("hello\n")
+    original = Path.open
+
+    def denied(self: Path, *args: object, **kwargs: object) -> object:
+        if self.name == "locked.txt":
+            raise PermissionError(13, "Permission denied", str(self))
+        return original(self, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(Path, "open", denied)
+    with pytest.raises(RagError) as simulated:
+        registry().resolve(target)
+    assert simulated.value.code == "PATH_NOT_ALLOWED" and simulated.value.details["reason"] == "unreadable file"
+    monkeypatch.undo()
+    with pytest.raises(RagError) as missing:
+        registry().resolve(tmp_path / "ghost.txt")
+    assert missing.value.code == "NOT_FOUND"
+    if os.geteuid() != 0:  # the real thing, where chmod is honoured
+        target.chmod(0)
+        try:
+            with pytest.raises(RagError) as real:
+                registry().resolve(target)
+        finally:
+            target.chmod(0o644)
+        assert real.value.code == "PATH_NOT_ALLOWED"
+
+
 def test_text_loader_only_raises_typed_errors_for_missing_file(tmp_path: Path) -> None:
     assert code_of(lambda: load_one(TextLoader(), tmp_path / "gone.txt")) == "NOT_FOUND"
 
