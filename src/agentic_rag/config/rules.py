@@ -107,6 +107,8 @@ def expected_pre_synthesis_s(cfg: AppConfig) -> float:
 def validate_runtime(cfg: AppConfig) -> list[str]:
     """Run the rules and the environment-dependent checks; return warnings, raise on errors."""
     check_rules(cfg)
+    if cfg.app.data_dir.exists() and not cfg.app.data_dir.is_dir():  # read-only check: validate never creates it
+        raise invalid("app.data_dir", "app.data_dir exists but is not a directory.")
     for root in cfg.ingest.allowed_roots:
         if _overlaps(cfg.app.data_dir, root):
             raise invalid("ingest.allowed_roots", "allowed_roots must not overlap data_dir in either direction.")

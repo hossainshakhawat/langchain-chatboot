@@ -253,6 +253,7 @@ def serve(ctx: typer.Context) -> None:
                 "CONFIG_INVALID", "The HTTP API needs the optional extra: uv sync --extra api", {"extra": "api"}
             ) from None
         cfg = startup(settings)
+        ensure_data_dir(cfg.app.data_dir)  # typed CONFIG_INVALID for an unusable dir; mode 0700 on creation
         with ServeLock(cfg.app.data_dir):  # taken before the store is opened
             api = create_app(RagApp.build(cfg), cfg)
             uvicorn.run(
