@@ -11,7 +11,7 @@ import structlog
 import yaml
 
 from agentic_rag.config import check_endpoint, load_config, set_telemetry_env
-from agentic_rag.config.privacy import enforce_privacy, role_spec
+from agentic_rag.config.privacy import enforce_privacy, role_spec, validate_allowed_hosts
 from agentic_rag.config.schema import ModelSpec, PrivacyConfig
 from agentic_rag.errors import RagError
 from tests.fakes import config_dict, make_config
@@ -61,11 +61,17 @@ def test_loopback_forms_accepted(url: str, expected: str) -> None:
         "http://[::ffff:8.8.8.8]", "http://0.0.0.0", "http://2130706433", "http://0x7f.1",
         "http://127.0.0.1 .evil.com", "http://", "not a url", "http://127.0.0.1?x=http://evil.com",
         "http://192.168.1.20:11434", "http://10.0.0.5", "http://169.254.1.1", "http://[fe80::1]",
-        "http://[fd00::1]",
+        "http://[fd00::1]", "http://[::1%eth0]", "http://[fe80::1%25eth0]", "http://[::1%251]",
     ],
 )  # fmt: skip
 def test_non_loopback_base_url_rejected(url: str) -> None:
     violation(lambda: check_endpoint(spec(url), PrivacyConfig()), "endpoint")
+
+
+def test_ipv6_scope_id_is_rejected_even_for_loopback_and_in_allowed_hosts() -> None:
+    """ARCH R1 minor: ``[::1%eth0]`` names an interface, not a plain loopback literal."""
+    violation(lambda: check_endpoint(spec("http://[::1%eth0]:11434"), PrivacyConfig()), "endpoint")
+    violation(lambda: validate_allowed_hosts(PrivacyConfig(allowed_hosts=["fe80::1%eth0"])), "endpoint")
 
 
 @pytest.mark.parametrize("url", ["http://127.0.0.1:0", "http://127.0.0.1:99999", "http://127.0.0.1:abc", "http://127.0.0.1:-1"])

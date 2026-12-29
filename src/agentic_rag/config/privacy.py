@@ -46,6 +46,8 @@ def _parse_ip(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None
         ip = ipaddress.ip_address(host)
     except ValueError:
         return None
+    if "%" in host:  # an IPv6 scope id names an interface, not an address we can judge
+        return None
     # An IPv4-mapped literal is judged by its embedded IPv4 address (ipaddress differs by version).
     mapped = getattr(ip, "ipv4_mapped", None)
     return mapped if mapped is not None else ip
