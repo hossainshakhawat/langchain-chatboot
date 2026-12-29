@@ -53,6 +53,20 @@ def test_s1b_is_recorded_as_not_reproduced_and_no_doc_asserts_the_stale_reason()
     assert "recorded in docs/STATUS.md" in recheck  # the comment is now true because of the asserts above
 
 
+def test_status_reflects_that_m1_is_implemented_with_the_unexecuted_gates() -> None:
+    """PR2 review 8: the Milestone 1 row said 'not started ... no code exists' and Next steps said to start M1.0."""
+    status = (REPO / "docs" / "STATUS.md").read_text(encoding="utf-8")
+    row = next(line for line in status.splitlines() if line.startswith("| Milestone 1 |"))
+    assert "not started" not in row and "no code exists" not in row
+    assert "implemented" in row and "M1.0 to M1.13" in row
+    for gate in ("offline-netns", "real local model server", "pip-audit"):
+        assert gate in row, gate
+    steps = status.split("## Next steps", 1)[1]
+    assert "Start M1.0" not in steps and "start M1.0" not in steps
+    assert "offline-netns" in steps and "local_stack_smoke" in steps and "ci/ci-workflow.yml.txt" in steps
+    assert "| Code built | **none** |" not in status and "this PR holds documents only" not in status
+
+
 def test_known_limitations_and_release_gates_are_recorded() -> None:
     """ARCH R2: limitations the review left open are written down with what happens and the recommended fix."""
     status = (REPO / "docs" / "STATUS.md").read_text(encoding="utf-8")

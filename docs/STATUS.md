@@ -9,9 +9,9 @@
 | | |
 |---|---|
 | Version | v9: round-4 review fixes applied to the five-file set ([Appendix B](PROCESS.md#appendix-b-review-history), PR-16); v8 was the five-file split (PR-15) |
+| Repository | `github.com/hossainshakhawat/langchain-chatboot`: the design documents plus the Milestone 1 implementation (PR #2) |
 | Date | 2026-12-29 |
-| Repository | `github.com/hossainshakhawat/langchain-chatboot`: only its initial `README.md`; this PR holds documents only |
-| Code built | **none** |
+| Code built | Milestone 1 (M1.0 to M1.13), see [Milestone progress](#milestone-progress) |
 
 ## Decisions
 
@@ -66,7 +66,7 @@ Expected corpus size and largest file (sets the `ingest.*` limits and the M2.3 t
 
 | Milestone | State |
 |---|---|
-| Milestone 1 | **not started** (tasks M1.0 to M1.13); no code exists. Gate: the M1.0 library re-check |
+| Milestone 1 | **implemented** (tasks M1.0 to M1.13 are committed on `feat/agentic-rag-m1`, reviewed in PR #2 and three architect and three QA rounds). The non-live suite passes on Python 3.11 and 3.12, with ruff and mypy clean. **Not executed (release gates):** the `offline-netns` CI job and its telemetry probe (user namespaces are blocked in the sandboxes, and the workflow ships as `ci/ci-workflow.yml.txt` because the push token lacks the `workflow` scope: copy it to `.github/workflows/ci.yml`), any run against a real local model server (`local_stack_smoke`, the S7 checks, A9 latency numbers) and `pip-audit`. Known limitations: [below](#known-limitations-m1) |
 | Milestone 2 | designs on file for M2.1 to M2.7 ([Appendix A](PLAN.md#appendix-a-milestone-2-and-3)); no trigger has fired |
 | Milestone 3 | not scheduled |
 
@@ -94,8 +94,7 @@ All risks stay open until code exists ([PLAN](PLAN.md#risks)). Highest rated now
 
 ## Next steps
 
-1. The repo owner confirms or corrects the seven assumptions above.
-2. Independent re-review of the round-4 fixes (hermetic clients, guarantee wording, socket fixture and network-less run, HTTP hardening, tracing variables, serialised queries).
-3. Answer the open questions that size the limits (corpus size, which local model server and models).
-4. Start M1.0 (skeleton, CI, errors, types) and run its library re-check gate.
-5. When a local model server is available, run the S7 checks and the `local_stack_smoke` test (A9 numbers, cloud models refused); run the M1.13 telemetry probe.
+1. Review and merge PR #2 (Milestone 1). Copy `ci/ci-workflow.yml.txt` to `.github/workflows/ci.yml` with a token that has the `workflow` scope, and check that both jobs go green on GitHub, including the `offline-netns` job (it has never run); record the telemetry probe result here.
+2. When a local model server is available, run the S7 checks and the `local_stack_smoke` test (A9 numbers, cloud models refused), and run `pip-audit`.
+3. Answer the open questions that size the limits (corpus size, which local model server and models), and confirm or correct the seven assumptions above.
+4. Decide which of the [known limitations](#known-limitations-m1) to fix first (warm `HuggingFaceEmbeddings` at serve start, count failed attempts in `usage`, `api.allowed_hosts`, role `timeout_s` inheritance), then plan Milestone 2 (the triggers are in [PLAN](PLAN.md#milestones)).
