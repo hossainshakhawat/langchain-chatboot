@@ -88,8 +88,11 @@ Langfuse Cloud or any other host fails startup with `PRIVACY_VIOLATION` (`kind: 
 
 **What is sent (metadata only, by default).** Structure (trace, span names, parent/child), the fields below and nothing
 else. **What is never sent unless you set `capture_content: true`:** the question, prompts, model outputs, document
-text, source names and file paths. Even with `capture_content: true` the metadata fields stay the same and the host
-stays loopback-only. One redaction layer (`observability/telemetry.py`) allows only the keys below with values of the
+text, source names and file paths. `capture_content: true` is **accepted only with a loopback host** (`127.0.0.0/8` or
+`::1`): with a listed LAN IP, or with `privacy.allow_remote_providers` and a remote host, startup fails with
+`PRIVACY_VIOLATION` (`kind: observability`, `details.field: observability.langfuse.capture_content`); the remote
+hatch can send span **metadata** to a remote host (logged), never content. Enabling it logs
+`langfuse_content_capture_enabled` at WARNING. With it on, the metadata fields stay the same. One redaction layer (`observability/telemetry.py`) allows only the keys below with values of the
 stated shape (anything else is dropped and counted), and a second filter in the SDK adapter removes every other
 attribute before a batch leaves the process. Ingest spans never carry content, whatever the setting.
 

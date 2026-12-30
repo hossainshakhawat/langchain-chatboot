@@ -135,6 +135,59 @@ def test_remote_host_only_with_the_explicit_escape_hatch_and_it_is_logged() -> N
         )
 
 
+def test_content_capture_is_loopback_only_even_for_a_listed_lan_ip_and_even_with_the_remote_hatch() -> None:
+    """M3/B2: ``capture_content: true`` sends questions, prompts and document text. The README promises loopback only."""
+    lan = langfuse(host="http://192.168.1.20:3000", capture_content=True)
+    cloud = langfuse(host="https://cloud.langfuse.com", capture_content=True)
+    # 1. a listed private IP is a valid host for METADATA, not for content
+    enforce_privacy(make_config(**langfuse(host="http://192.168.1.20:3000"), privacy={"allowed_hosts": ["192.168.1.20"]}))
+    err = rejected(
+        lambda: enforce_privacy(make_config(**lan, privacy={"allowed_hosts": ["192.168.1.20"]})),
+        "PRIVACY_VIOLATION",
+        kind="observability",
+        field="observability.langfuse.capture_content",
+    )
+    assert "192.168.1.20" in err.message and "loopback" in err.message
+    # 2. the remote hatch accepts a cloud host for metadata (logged) but never enables content export
+    enforce_privacy(make_config(**langfuse(host="https://cloud.langfuse.com"), privacy={"allow_remote_providers": True}))
+    rejected(
+        lambda: enforce_privacy(make_config(**cloud, privacy={"allow_remote_providers": True})),
+        "PRIVACY_VIOLATION",
+        kind="observability",
+        field="observability.langfuse.capture_content",
+    )
+    # 3. the hatch with a LAN host is no different
+    rejected(
+        lambda: enforce_privacy(make_config(**lan, privacy={"allow_remote_providers": True})),
+        "PRIVACY_VIOLATION",
+        kind="observability",
+    )
+
+
+@pytest.mark.parametrize("host", ["http://127.0.0.1:3000", "http://localhost:3000", "http://[::1]:3000", "http://127.0.0.2:3000"])
+def test_content_capture_is_accepted_on_loopback_and_warns_at_startup(host: str) -> None:
+    with structlog.testing.capture_logs() as logs:
+        enforce_privacy(make_config(**langfuse(host=host, capture_content=True)))
+    warnings = [e for e in logs if e["event"] == "langfuse_content_capture_enabled"]
+    assert len(warnings) == 1 and warnings[0]["log_level"] == "warning"
+    assert "document text" in warnings[0]["note"] and "question" in warnings[0]["note"]
+    assert not any(e["event"] == "langfuse_content_capture_enabled" for e in _logs_for(langfuse(host=host)))
+
+
+def _logs_for(data: dict[str, Any]) -> list[Any]:
+    with structlog.testing.capture_logs() as logs:
+        enforce_privacy(make_config(**data))
+    return logs
+
+
+def test_the_remote_hatch_warning_says_what_it_does_and_does_not_enable() -> None:
+    cfg = make_config(**langfuse(host="https://cloud.langfuse.com"), privacy={"allow_remote_providers": True})
+    with structlog.testing.capture_logs() as logs:
+        enforce_privacy(cfg)
+    (event,) = [e for e in logs if e["event"] == "remote_observability_enabled"]
+    assert "METADATA" in event["note"] and "capture_content needs a loopback host" in event["note"]
+
+
 def test_enabled_without_a_host_is_a_config_error_naming_the_field() -> None:
     rejected(
         lambda: enforce_privacy(make_config(observability={"langfuse": {"enabled": True}})),

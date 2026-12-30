@@ -193,6 +193,27 @@ LANGFUSE_ENV_HOSTS = ("LANGFUSE_HOST", "LANGFUSE_BASE_URL")
 _KEY_FORMAT = re.compile(r"^[A-Za-z0-9_-]{8,200}$")
 
 
+def _require_loopback_for_content(host: str, field: str) -> None:
+    """``capture_content: true`` exports question and document text: loopback only, whatever else is allowed.
+
+    A listed private IP is another machine, and ``allow_remote_providers`` only widens the METADATA rule.
+    """
+    name = (urlsplit(host).hostname or "").strip("[]")
+    try:
+        loopback = ipaddress.ip_address(name).is_loopback
+    except ValueError:
+        loopback = False
+    if not loopback:
+        raise _violation(
+            "observability",
+            f"capture_content: true sends questions and document text, so the Langfuse host must be loopback "
+            f"(127.0.0.0/8 or ::1); {name or host!r} is not. Use capture_content: false, "
+            "or run Langfuse on this machine.",
+            field=f"{field}.capture_content",
+            host=host,
+        )
+
+
 def check_observability(cfg: AppConfig, env: Mapping[str, str] | None = None, *, announce: bool = True) -> str | None:
     """Validate ``observability.langfuse`` and return the normalised host (None when it is off).
 
@@ -219,8 +240,20 @@ def check_observability(cfg: AppConfig, env: Mapping[str, str] | None = None, *,
             raise
         host = _check_url(lf.host, privacy, f"{field}.host", shape_only=True, **options)  # still a well-formed URL
         log.warning(
-            "remote_observability_enabled", note="unsupported escape hatch; telemetry leaves this machine", host=host
+            "remote_observability_enabled",
+            note="unsupported escape hatch; span METADATA leaves this machine (counts, latencies, model names, error "
+            "codes); question, prompt, answer and document text still never do: capture_content needs a loopback host",
+            host=host,
         )
+    if lf.capture_content:
+        _require_loopback_for_content(host, field)
+        if announce:
+            log.warning(
+                "langfuse_content_capture_enabled",
+                host=host,
+                note="capture_content is true: questions, prompts, model answers and document text are sent to the "
+                "Langfuse server on this machine and stored there; apply the same care as to the documents",
+            )
     environ = os.environ if env is None else env
     for name_field, env_name in (("public_key_env", lf.public_key_env), ("secret_key_env", lf.secret_key_env)):
         if not _KEY_FORMAT.match(environ.get(env_name, "")):

@@ -85,7 +85,8 @@ observability:
     public_key_env: LANGFUSE_PUBLIC_KEY   # NAMES of environment variables; the keys themselves never go in a file
     secret_key_env: LANGFUSE_SECRET_KEY   # pragma: allowlist secret (an env-var NAME)
     sample_rate: 1.0               # share of traces sent (decided per trace)
-    capture_content: false         # false: metadata only. true: also prompts, answers, questions, document text
+    capture_content: false         # false: metadata only. true: also prompts, answers, questions, document text;
+                                   # LOOPBACK host only (a listed LAN IP or allow_remote_providers does not change that)
     max_content_chars: 2000        # per captured field (only with capture_content: true)
     queue_size: 1000               # spans admitted but not yet exported; more are dropped and counted
     export_timeout_s: 3            # one export request

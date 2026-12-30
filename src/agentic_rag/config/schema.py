@@ -254,7 +254,8 @@ class LangfuseConfig(Model):
     public_key_env: str = Field(default="LANGFUSE_PUBLIC_KEY", pattern=ENV_NAME_PATTERN)
     secret_key_env: str = Field(default="LANGFUSE_SECRET_KEY", pattern=ENV_NAME_PATTERN)
     sample_rate: float = Field(default=1.0, ge=0.0, le=1.0)  # per trace, decided at the trace root
-    capture_content: bool = False  # True sends prompts, outputs, questions and document text (loopback only)
+    # True also sends questions, prompts, answers and document text; loopback host ONLY (also with the remote hatch)
+    capture_content: bool = False
     max_content_chars: int = Field(default=2000, ge=1, le=20000)  # per captured field
     queue_size: int = Field(default=1000, ge=10, le=2048)  # spans admitted but not yet exported; more are dropped
     export_timeout_s: float = Field(default=3.0, gt=0, le=30)  # per export request
