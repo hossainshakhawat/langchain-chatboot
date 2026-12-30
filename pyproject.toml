@@ -24,7 +24,7 @@ api = ["fastapi>=0.120,<1", "uvicorn>=0.38,<1"]
 ollama = ["langchain-ollama>=1.2,<2"]
 openai-compatible = ["langchain-openai>=1.8.11,<2"]
 local-embeddings = ["langchain-huggingface>=1,<2", "sentence-transformers>=5,<7"]
-observability = ["langfuse>=5.4,<6"]  # optional, off by default; self-hosted Langfuse on loopback (TECH_STACK: AD6)
+observability = ["langfuse>=5.4,<5.5"]  # optional, off by default; one minor release wide on purpose (TECH_STACK: AD6)
 
 [dependency-groups]
 dev = [
