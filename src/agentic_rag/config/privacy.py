@@ -193,7 +193,7 @@ LANGFUSE_ENV_HOSTS = ("LANGFUSE_HOST", "LANGFUSE_BASE_URL")
 _KEY_FORMAT = re.compile(r"^[A-Za-z0-9_-]{8,200}$")
 
 
-def check_observability(cfg: AppConfig) -> str | None:
+def check_observability(cfg: AppConfig, env: Mapping[str, str] | None = None) -> str | None:
     """Validate ``observability.langfuse`` and return the normalised host (None when it is off).
 
     The host goes through the same loopback / exact-private-IP rule as model endpoints; a remote host needs the
@@ -221,8 +221,9 @@ def check_observability(cfg: AppConfig) -> str | None:
         log.warning(
             "remote_observability_enabled", note="unsupported escape hatch; telemetry leaves this machine", host=host
         )
+    environ = os.environ if env is None else env
     for name_field, env_name in (("public_key_env", lf.public_key_env), ("secret_key_env", lf.secret_key_env)):
-        if not _KEY_FORMAT.match(os.environ.get(env_name, "")):
+        if not _KEY_FORMAT.match(environ.get(env_name, "")):
             raise RagError(
                 "CONFIG_INVALID",
                 f"{env_name} must hold a Langfuse key (8-200 characters of A-Z a-z 0-9 _ -); it is unset or malformed.",

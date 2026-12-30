@@ -86,6 +86,11 @@ def _valid(key: str, value: object) -> bool:
     return isinstance(value, str) and _SHAPES[shape].match(value) is not None
 
 
+def is_valid_metadata(key: str, value: object) -> bool:
+    """True when ``key`` is an allow-listed metadata field and ``value`` has the shape of that field."""
+    return _valid(key, value)
+
+
 def _is_count(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= _COUNT_MAX
 

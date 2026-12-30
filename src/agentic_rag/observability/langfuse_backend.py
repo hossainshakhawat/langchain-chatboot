@@ -1,0 +1,242 @@
+"""The Langfuse SDK adapter (TECH_STACK: AD6). Imported only when ``observability.langfuse.enabled`` is true.
+
+Everything that makes the SDK safe to run next to the privacy guard is in this file:
+
+* an **explicit host** (already checked by the guard) and keys passed as arguments, never read by the SDK itself;
+* an own OTLP exporter on a ``requests`` session with ``trust_env=False`` and no redirects, an own ``httpx`` client
+  (``trust_env=False``, ``follow_redirects=False``), an own tracer provider (the process-wide one is untouched), and
+  media upload forced off, so ``LANGFUSE_HOST``, ``OTEL_EXPORTER_*`` and proxy variables cannot redirect traffic;
+* fixed batching (the SDK's ``LANGFUSE_FLUSH_*`` and ``LANGFUSE_SAMPLE_RATE`` variables lose to explicit arguments);
+* an **export-stage allow-list** (``mask_otel_spans``) as a second line behind the facade's redaction: any attribute
+  that is not an allow-listed metadata key with a valid value is deleted before the batch leaves the process (and
+  input/output are deleted unless ``capture_content``). If the filter itself fails, the SDK drops the whole batch.
+
+Verified against the pinned SDK with a loopback fake server (tests/unit/test_langfuse_backend.py), not from memory.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import math
+import os
+from collections.abc import Callable, Mapping, Sequence
+from typing import Any
+
+import httpx
+import requests
+import structlog
+from langfuse import Langfuse
+from langfuse.types import MaskOtelSpansParams, MaskOtelSpansResult, OtelSpanPatch
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
+from opentelemetry.sdk.trace.export import SpanExporter, SpanExportResult
+
+from agentic_rag.config.schema import LangfuseConfig
+from agentic_rag.observability.telemetry import is_valid_metadata
+
+log = structlog.get_logger("agentic_rag.observability.langfuse")
+
+OTLP_PATH = "/api/public/otel/v1/traces"
+FLUSH_AT = 64  # spans per export batch
+FLUSH_INTERVAL_S = 1.0
+_OBSERVATION = "langfuse.observation."
+_METADATA = f"{_OBSERVATION}metadata."
+_STRUCTURAL = frozenset(
+    {
+        f"{_OBSERVATION}type",
+        f"{_OBSERVATION}level",
+        f"{_OBSERVATION}model.name",
+        f"{_OBSERVATION}usage_details",
+        "langfuse.environment",
+        "langfuse.release",
+        "langfuse.version",
+    }
+)
+_CONTENT = frozenset({f"{_OBSERVATION}input", f"{_OBSERVATION}output", "langfuse.trace.input", "langfuse.trace.output"})
+_TOKEN_KEYS = {"input_tokens": "input", "output_tokens": "output"}
+_USAGE_KINDS = frozenset({"generation", "embedding"})
+
+
+# ---------------------------------------------------------------- export-stage allow-list
+
+
+def _keep(key: str, value: Any, capture_content: bool) -> bool:
+    if key in _STRUCTURAL or key.startswith("langfuse.internal."):
+        return True
+    if capture_content and key in _CONTENT:
+        return True
+    if key.startswith(_METADATA):
+        try:
+            decoded = json.loads(value) if isinstance(value, str) else value
+        except ValueError:
+            return False
+        return is_valid_metadata(key[len(_METADATA) :], decoded)
+    return False
+
+
+def export_filter(capture_content: bool) -> Callable[..., MaskOtelSpansResult]:
+    def mask_otel_spans(*, params: MaskOtelSpansParams) -> MaskOtelSpansResult:
+        patches: dict[Any, OtelSpanPatch] = {}
+        for identifier, span in params.spans.items():
+            drop = tuple(k for k, v in span.attributes.items() if not _keep(k, v, capture_content))
+            if drop:
+                patches[identifier] = OtelSpanPatch(delete_attributes=drop)
+        return MaskOtelSpansResult(span_patches=patches)
+
+    return mask_otel_spans
+
+
+# ---------------------------------------------------------------- exporter that reports back to the facade
+
+
+class _Reporter:
+    sink: Callable[[int, bool], None] | None = None
+
+    def report(self, count: int, ok: bool) -> None:
+        sink = self.sink
+        if sink is not None and count:
+            try:
+                sink(count, ok)
+            except Exception:  # noqa: BLE001, S110 - counting must never break the exporter thread
+                pass
+
+
+class _ReportingExporter(SpanExporter):
+    """Delegates to the OTLP exporter and tells the facade how many spans left (or were lost)."""
+
+    def __init__(self, inner: SpanExporter, reporter: _Reporter) -> None:
+        self._inner, self._reporter = inner, reporter
+
+    def export(self, spans: Sequence[ReadableSpan]) -> SpanExportResult:
+        try:
+            result = self._inner.export(spans)
+        except Exception:  # noqa: BLE001
+            result = SpanExportResult.FAILURE
+        self._reporter.report(len(spans), result == SpanExportResult.SUCCESS)
+        return result
+
+    def shutdown(self) -> None:
+        self._inner.shutdown()
+
+    def force_flush(self, timeout_millis: int = 30000) -> bool:
+        return bool(self._inner.force_flush(timeout_millis))
+
+
+# ---------------------------------------------------------------- the backend
+
+
+class _Handle:
+    __slots__ = ("kind", "observation")
+
+    def __init__(self, observation: Any, kind: str) -> None:
+        self.observation, self.kind = observation, kind
+
+
+def _split(attrs: Mapping[str, Any], kind: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    """(metadata, extra SDK arguments): model name and token usage have their own SDK fields."""
+    metadata = dict(attrs)
+    extra: dict[str, Any] = {}
+    if kind in _USAGE_KINDS:
+        model = metadata.pop("model", None)
+        if model is not None:
+            extra["model"] = model
+        usage = {name: metadata.pop(key) for key, name in _TOKEN_KEYS.items() if key in metadata}
+        if usage:
+            extra["usage_details"] = usage
+    return metadata, extra
+
+
+class LangfuseBackend:
+    def __init__(self, client: Any, reporter: _Reporter, *, capture_content: bool) -> None:
+        self._client = client
+        self._reporter = reporter
+        self._capture = capture_content
+
+    def bind(self, sink: Callable[[int, bool], None]) -> None:
+        self._reporter.sink = sink
+
+    def start(self, name: str, kind: str, parent: Any, attrs: dict[str, Any]) -> _Handle:
+        metadata, extra = _split(attrs, kind)
+        owner = parent.observation if parent is not None else self._client
+        observation = owner.start_observation(name=name, as_type=kind, metadata=metadata or None, **extra)
+        return _Handle(observation, kind)
+
+    def update(
+        self,
+        handle: _Handle,
+        attrs: dict[str, Any],
+        *,
+        input: Any = None,  # noqa: A002
+        output: Any = None,
+        error: bool = False,
+    ) -> None:
+        metadata, extra = _split(attrs, handle.kind)
+        if error:
+            extra["level"] = "ERROR"
+        if self._capture:
+            if input is not None:
+                extra["input"] = input
+            if output is not None:
+                extra["output"] = output
+        handle.observation.update(metadata=metadata or None, **extra)
+
+    def end(self, handle: _Handle) -> None:
+        handle.observation.end()
+
+    def flush(self, timeout_s: float) -> None:
+        self._client.flush()
+
+    def shutdown(self, timeout_s: float) -> None:
+        self._client.shutdown()
+
+
+def _forget_existing_client(public_key: str) -> None:
+    """The SDK keeps one singleton per public key and silently reuses it (with ITS host). Never reuse one."""
+    try:
+        from langfuse._client.resource_manager import LangfuseResourceManager
+
+        existing = LangfuseResourceManager._instances.pop(public_key, None)
+        if existing is not None:
+            existing.shutdown()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("langfuse_singleton_reset_failed", error_type=type(exc).__name__)
+
+
+def build_langfuse_backend(cfg: LangfuseConfig, host: str, env: Mapping[str, str]) -> LangfuseBackend:
+    public_key, secret_key = env[cfg.public_key_env], env[cfg.secret_key_env]
+    os.environ["LANGFUSE_MEDIA_UPLOAD_ENABLED"] = "false"  # the SDK would call its media API for data URIs
+    timeout = max(1, math.ceil(cfg.export_timeout_s))
+    session = requests.Session()
+    session.trust_env = False  # no proxy, CA bundle or netrc from the environment
+    session.max_redirects = 0  # a redirect raises instead of being followed
+    token = base64.b64encode(f"{public_key}:{secret_key}".encode()).decode()
+    inner = OTLPSpanExporter(
+        endpoint=f"{host.rstrip('/')}{OTLP_PATH}",
+        headers={
+            "Authorization": f"Basic {token}",
+            "x-langfuse-sdk-name": "python",
+            "x-langfuse-public-key": public_key,
+            "x-langfuse-ingestion-version": "4",
+        },
+        timeout=timeout,
+        session=session,
+    )
+    reporter = _Reporter()
+    _forget_existing_client(public_key)
+    client = Langfuse(
+        public_key=public_key,
+        secret_key=secret_key,
+        base_url=host,
+        timeout=timeout,
+        httpx_client=httpx.Client(trust_env=False, follow_redirects=False, timeout=timeout),
+        tracing_enabled=True,
+        debug=False,
+        flush_at=FLUSH_AT,
+        flush_interval=FLUSH_INTERVAL_S,
+        sample_rate=1.0,  # sampling is decided by the facade, once per trace
+        tracer_provider=TracerProvider(),
+        span_exporter=_ReportingExporter(inner, reporter),
+        mask_otel_spans=export_filter(cfg.capture_content),
+    )
+    return LangfuseBackend(client, reporter, capture_content=cfg.capture_content)
