@@ -94,7 +94,10 @@ text, source names and file paths. `capture_content: true` is **accepted only wi
 hatch can send span **metadata** to a remote host (logged), never content. Enabling it logs
 `langfuse_content_capture_enabled` at WARNING. With it on, the metadata fields stay the same. One redaction layer (`observability/telemetry.py`) allows only the keys below with values of the
 stated shape (anything else is dropped and counted), and a second filter in the SDK adapter removes every other
-attribute before a batch leaves the process. Ingest spans never carry content, whatever the setting.
+attribute before a batch leaves the process. The only values that are not from the table are fixed by this code, not by
+your environment: the Langfuse environment is always `default` (`LANGFUSE_TRACING_ENVIRONMENT` is dropped), no release
+or version is sent (`LANGFUSE_RELEASE` and the CI/commit variables the SDK looks for are dropped), and the OTLP resource
+carries only `service.name=agentic-rag` (`OTEL_RESOURCE_ATTRIBUTES` and `OTEL_SERVICE_NAME` are not read). Ingest spans never carry content, whatever the setting.
 
 Shapes: `id` 4-32 hex characters; `task` like `r0-1`; `enum` lowercase letters, digits, `_` (at most 32); `code` an
 upper-case error code; `name` a short model or exception class name (letters, digits, `_ . : / @ + -`); `count` an

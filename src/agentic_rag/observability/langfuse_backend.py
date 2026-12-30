@@ -31,6 +31,7 @@ import structlog
 from langfuse import Langfuse
 from langfuse.types import MaskOtelSpansParams, MaskOtelSpansResult, OtelSpanPatch
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
 from opentelemetry.sdk.trace.export import SpanExporter, SpanExportResult
 from opentelemetry.sdk.trace.sampling import ALWAYS_ON
@@ -43,6 +44,9 @@ log = structlog.get_logger("agentic_rag.observability.langfuse")
 OTLP_PATH = "/api/public/otel/v1/traces"
 FLUSH_AT = 64  # spans per export batch
 FLUSH_INTERVAL_S = 1.0
+ENVIRONMENT = "default"  # the Langfuse "environment" every span carries; the operator's variables do not choose it
+# The only OTLP resource attributes; OTEL_RESOURCE_ATTRIBUTES and OTEL_SERVICE_NAME are not read.
+RESOURCE_ATTRIBUTES = {"service.name": "agentic-rag"}
 _OBSERVATION = "langfuse.observation."
 _METADATA = f"{_OBSERVATION}metadata."
 _STRUCTURAL = frozenset(
@@ -51,9 +55,6 @@ _STRUCTURAL = frozenset(
         f"{_OBSERVATION}level",
         f"{_OBSERVATION}model.name",
         f"{_OBSERVATION}usage_details",
-        "langfuse.environment",
-        "langfuse.release",
-        "langfuse.version",
     }
 )
 _CONTENT = frozenset({f"{_OBSERVATION}input", f"{_OBSERVATION}output", "langfuse.trace.input", "langfuse.trace.output"})
@@ -65,6 +66,8 @@ _USAGE_KINDS = frozenset({"generation", "embedding"})
 
 
 def _keep(key: str, value: Any, capture_content: bool) -> bool:
+    if key == "langfuse.environment":
+        return value == ENVIRONMENT  # a fixed value: LANGFUSE_TRACING_ENVIRONMENT must not choose what is sent
     if key in _STRUCTURAL or key.startswith("langfuse.internal."):
         return True
     if capture_content and key in _CONTENT:
@@ -290,7 +293,11 @@ def build_langfuse_backend(cfg: LangfuseConfig, host: str, env: Mapping[str, str
             # An explicit sampler: OTEL_TRACES_SAMPLER would otherwise be read and could drop every span unseen.
             # No atexit hook: the OpenTelemetry one joins the exporter thread for as long as the server stalls, so
             # the process would outlive our bounded shutdown. The facade owns shutdown (and registers its own hook).
-            tracer_provider=TracerProvider(sampler=ALWAYS_ON, shutdown_on_exit=False),
+            tracer_provider=TracerProvider(
+                sampler=ALWAYS_ON, resource=Resource(RESOURCE_ATTRIBUTES), shutdown_on_exit=False
+            ),
+            environment=ENVIRONMENT,
+            release=None,
             span_exporter=exporter,
             mask_otel_spans=export_filter(cfg.capture_content),
         )
