@@ -192,8 +192,12 @@ observability:
 a separate program with its own outbound behaviour and its own containers: this repository does not control or verify
 what it sends. Treat it like the model server: bind it to loopback and apply the same default-deny outbound rule.
 `LANGFUSE_HOST`, `LANGFUSE_BASE_URL`, `OTEL_EXPORTER_*` and proxy variables in the environment are ignored by this
-integration (a warning is logged); only `observability.langfuse.host` is used. `LANGFUSE_DEBUG=true` makes the SDK log
-verbosely to the local log; it is not a network path, but leave it off with `capture_content: true`.
+integration (a warning is logged); only `observability.langfuse.host` is used. `LANGFUSE_TRACING_ENABLED`,
+`LANGFUSE_DEBUG`, `OTEL_SDK_DISABLED` and `OTEL_TRACES_SAMPLER` cannot switch the export off or turn on verbose SDK
+logging: the client is built with an explicit sampler and those three variables forced to `true`, `false` and `false`
+only while it is constructed (your environment is restored afterwards). Spans that nobody reports for
+`3 x export_timeout_s + 1 s` are reclaimed and counted in `spans_dropped` (with one `langfuse_spans_lost` warning), so
+the in-flight counter cannot get stuck and silently end the monitoring of a long-running `rag serve`.
 
 **Verification status.** The adapter was tested against the real Langfuse Python SDK **5.4.0** (Python 3.11 and 3.12)
 and a fake HTTP server on loopback that records what it receives. It has not been run against a real Langfuse server:

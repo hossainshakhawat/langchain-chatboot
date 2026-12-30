@@ -23,6 +23,7 @@ import math
 import random
 import re
 import threading
+import time
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from typing import Any, Literal, Protocol
@@ -253,6 +254,8 @@ class GuardedTelemetry:
         queue_size: int = 1000,
         sample_rate: float = 1.0,
         flush_timeout_s: float = 2.0,
+        reconcile_after_s: float = 30.0,
+        clock: Callable[[], float] = time.monotonic,
         rng: random.Random | None = None,
     ) -> None:
         self._backend = backend
@@ -261,6 +264,10 @@ class GuardedTelemetry:
         self._queue_size = queue_size
         self._sample_rate = sample_rate
         self._flush_timeout_s = flush_timeout_s
+        self._reconcile_after_s = reconcile_after_s
+        self._clock = clock
+        self._progress_at = clock()  # last time a closed span left the queue, or started waiting in it
+        self._warned_lost = False
         self._rng = rng or random.Random()  # noqa: S311 - sampling, not security
         self._lock = threading.Lock()
         self._closed = False
@@ -286,14 +293,39 @@ class GuardedTelemetry:
         self._count("errors")
 
     def stats(self) -> dict[str, int | bool]:
+        lost = self._reconcile()
+        self._warn_lost(lost)
         with self._lock:
             return {"enabled": True, "capture_content": self.capture_content, **self._n, "pending": self._pending}
+
+    def _reconcile(self) -> int:
+        """Reclaim closed spans that nobody reported for ``reconcile_after_s``: the SDK or OpenTelemetry swallowed them
+        (a raising export filter, a lost batch). Without this the in-flight count only ever grows. Counted as drops."""
+        with self._lock:
+            waiting = self._pending - self._open
+            if waiting <= 0 or self._clock() - self._progress_at < self._reconcile_after_s:
+                return 0
+            self._pending = self._open
+            self._n["spans_dropped"] += waiting
+            self._progress_at = self._clock()
+            return waiting
+
+    def _warn_lost(self, lost: int) -> None:
+        if lost and not self._warned_lost:
+            self._warned_lost = True
+            log.warning(
+                "langfuse_spans_lost",
+                spans=lost,
+                note="spans were never reported as exported or failed and were counted as dropped; the monitoring "
+                "server or the SDK is not accepting them; requests are not affected",
+            )
 
     def released(self, n: int, ok: bool) -> None:
         """The backend reports ``n`` spans exported (ok) or lost in a failed export."""
         warn = False
         with self._lock:
             self._pending = max(0, self._pending - n)
+            self._progress_at = self._clock()
             self._n["spans_exported" if ok else "export_failures"] += n
             if not ok and not self._warned_export:
                 self._warned_export = warn = True
@@ -348,6 +380,8 @@ class GuardedTelemetry:
         if parent is None and self._sample_rate < 1.0 and self._rng.random() >= self._sample_rate:
             self._count("traces_sampled_out")
             return _DROPPED, NOOP_SPAN
+        lost = self._reconcile()  # a leak must not close admission for good
+        self._warn_lost(lost)
         with self._lock:
             if self._pending >= self._queue_size:
                 self._n["spans_dropped"] += 1
@@ -375,6 +409,8 @@ class GuardedTelemetry:
         if node is _DROPPED:
             return
         with self._lock:
+            if self._pending - self._open == 0:  # nothing was waiting: the clock for "no progress" starts now
+                self._progress_at = self._clock()
             self._open = max(0, self._open - 1)
         try:
             self._backend.end(node.handle)

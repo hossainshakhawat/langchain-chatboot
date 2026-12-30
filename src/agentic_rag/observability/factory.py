@@ -25,7 +25,7 @@ def build_telemetry(cfg: AppConfig, env: Mapping[str, str] | None = None) -> Tel
     host = check_observability(cfg, environ, announce=False)  # enforce_privacy already announced it
     assert host is not None
     try:
-        from agentic_rag.observability.langfuse_backend import build_langfuse_backend
+        from agentic_rag.observability.langfuse_backend import build_langfuse_backend, reconcile_after_s
     except ImportError:
         raise RagError(
             "CONFIG_INVALID",
@@ -44,6 +44,7 @@ def build_telemetry(cfg: AppConfig, env: Mapping[str, str] | None = None) -> Tel
         queue_size=lf.queue_size,
         sample_rate=lf.sample_rate,
         flush_timeout_s=lf.flush_timeout_s,
+        reconcile_after_s=reconcile_after_s(lf.export_timeout_s),
     )
     # A caller that never calls close() (a library user, a startup that failed later) still exits within the same
     # bound: shutdown() is idempotent and ends by abandoning the exporter. Registered after the SDK's own hook, so

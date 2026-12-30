@@ -21,7 +21,8 @@ import json
 import math
 import os
 import threading
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from typing import Any
 
 import httpx
@@ -32,6 +33,7 @@ from langfuse.types import MaskOtelSpansParams, MaskOtelSpansResult, OtelSpanPat
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
 from opentelemetry.sdk.trace.export import SpanExporter, SpanExportResult
+from opentelemetry.sdk.trace.sampling import ALWAYS_ON
 
 from agentic_rag.config.schema import LangfuseConfig
 from agentic_rag.observability.telemetry import is_valid_metadata
@@ -226,6 +228,31 @@ def _forget_existing_client(public_key: str) -> None:
         log.warning("langfuse_singleton_reset_failed", error_type=type(exc).__name__)
 
 
+#: Variables the SDK or OpenTelemetry read at construction and that could switch the export off or on behind our
+#: counters (a span the SDK swallows is never reported, so ``pending`` would not come back down). Forced while the
+#: client is built; the operator's values are restored afterwards (all are read once, at construction: SDK source).
+_FORCED_ENV = {"LANGFUSE_TRACING_ENABLED": "true", "LANGFUSE_DEBUG": "false", "OTEL_SDK_DISABLED": "false"}
+
+
+@contextmanager
+def _forced_environment() -> Iterator[None]:
+    saved = {name: os.environ.get(name) for name in _FORCED_ENV}
+    os.environ.update(_FORCED_ENV)
+    try:
+        yield
+    finally:
+        for name, value in saved.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+
+
+def reconcile_after_s(export_timeout_s: float) -> float:
+    """How long the exporter may stay silent before the facade reclaims spans nobody reported (see ``_reconcile``)."""
+    return 3 * export_timeout_s + FLUSH_INTERVAL_S
+
+
 def build_langfuse_backend(cfg: LangfuseConfig, host: str, env: Mapping[str, str]) -> LangfuseBackend:
     public_key, secret_key = env[cfg.public_key_env], env[cfg.secret_key_env]
     os.environ["LANGFUSE_MEDIA_UPLOAD_ENABLED"] = "false"  # the SDK would call its media API for data URIs
@@ -248,21 +275,23 @@ def build_langfuse_backend(cfg: LangfuseConfig, host: str, env: Mapping[str, str
     reporter = _Reporter()
     exporter = _ReportingExporter(inner, reporter)
     _forget_existing_client(public_key)
-    client = Langfuse(
-        public_key=public_key,
-        secret_key=secret_key,
-        base_url=host,
-        timeout=timeout,
-        httpx_client=httpx.Client(trust_env=False, follow_redirects=False, timeout=timeout),
-        tracing_enabled=True,
-        debug=False,
-        flush_at=FLUSH_AT,
-        flush_interval=FLUSH_INTERVAL_S,
-        sample_rate=1.0,  # sampling is decided by the facade, once per trace
-        # No atexit hook: the OpenTelemetry one joins the exporter thread for as long as the server stalls, so
-        # the process would outlive our bounded shutdown. The facade owns shutdown (and registers its own hook).
-        tracer_provider=TracerProvider(shutdown_on_exit=False),
-        span_exporter=exporter,
-        mask_otel_spans=export_filter(cfg.capture_content),
-    )
+    with _forced_environment():
+        client = Langfuse(
+            public_key=public_key,
+            secret_key=secret_key,
+            base_url=host,
+            timeout=timeout,
+            httpx_client=httpx.Client(trust_env=False, follow_redirects=False, timeout=timeout),
+            tracing_enabled=True,
+            debug=False,
+            flush_at=FLUSH_AT,
+            flush_interval=FLUSH_INTERVAL_S,
+            sample_rate=1.0,  # sampling is decided by the facade, once per trace
+            # An explicit sampler: OTEL_TRACES_SAMPLER would otherwise be read and could drop every span unseen.
+            # No atexit hook: the OpenTelemetry one joins the exporter thread for as long as the server stalls, so
+            # the process would outlive our bounded shutdown. The facade owns shutdown (and registers its own hook).
+            tracer_provider=TracerProvider(sampler=ALWAYS_ON, shutdown_on_exit=False),
+            span_exporter=exporter,
+            mask_otel_spans=export_filter(cfg.capture_content),
+        )
     return LangfuseBackend(client, reporter, capture_content=cfg.capture_content, exporter=exporter)
