@@ -1,0 +1,79 @@
+"""The observability docs say what the code does: the field table is the allow-list, the names are real tests."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from agentic_rag.observability import METADATA_FIELDS
+
+REPO = Path(__file__).resolve().parents[2]
+README = (REPO / "README.md").read_text(encoding="utf-8")
+TECH = (REPO / "docs" / "TECH_STACK.md").read_text(encoding="utf-8")
+STATUS = (REPO / "docs" / "STATUS.md").read_text(encoding="utf-8")
+PROCESS = (REPO / "docs" / "PROCESS.md").read_text(encoding="utf-8")
+AGENT = (REPO / "docs" / "AGENT.md").read_text(encoding="utf-8")
+
+
+def section(text: str, heading: str) -> str:
+    start = text.index(heading)
+    rest = text[start + len(heading) :]
+    match = re.search(r"^## ", rest, re.M)
+    return rest[: match.start()] if match else rest
+
+
+def flat(text: str) -> str:
+    """Whitespace collapsed, so a phrase wrapped over two lines still matches."""
+    return re.sub(r"\s+", " ", text)
+
+
+def test_the_readme_field_table_is_exactly_the_allow_list() -> None:
+    body = section(README, "## Observability")
+    rows = re.findall(r"^\| `([a-z_<>A-Z]+)` \| ([a-z]+) \| .+ \|$", body, re.M)
+    documented = {name: shape for name, shape in rows}
+    expected = dict(METADATA_FIELDS) | {"failures_<CODE>": "count"}
+    assert documented == expected, (set(documented) ^ set(expected), {k for k in expected if documented.get(k) != expected[k]})
+
+
+def test_the_readme_says_what_is_never_sent_how_to_run_langfuse_and_what_is_not_verified() -> None:
+    body = flat(section(README, "## Observability"))
+    for needle in (
+        "uv sync --extra observability", "docker compose up -d", "127.0.0.1:3000:3000", "capture_content",
+        "LANGFUSE_PUBLIC_KEY", "never", "question", "document text", "file path", "PRIVACY_VIOLATION",
+        "/health", "has not been run against a real Langfuse server", "RAG_LIVE_LANGFUSE",
+    ):  # fmt: skip
+        assert needle in body, needle
+    assert "pk-lf-" not in body and "sk-lf-" not in body, "no key shapes in the docs"
+
+
+def test_tech_stack_records_the_guard_rule_the_telemetry_row_the_health_field_and_the_sdk_findings() -> None:
+    guard = section(TECH, "## Privacy guard")
+    assert "kind=observability" in guard and "check_observability" in guard and "LANGSMITH_TRACING_V2" in guard
+    telemetry = section(TECH, "## Telemetry and offline")
+    assert "Langfuse" in telemetry and "LANGFUSE_HOST" in telemetry
+    assert '"observability"' in TECH.split("| `GET /health`", 1)[1].split("\n", 1)[0]
+    assert "`observability`" in TECH.split("`PRIVACY_VIOLATION` (`details.kind`:", 1)[1].split(")", 1)[0]
+    verified = TECH.split("### Verified behaviours", 1)[1].split("### Ledger", 1)[0]
+    for row in ("L1", "L2", "L3", "L4", "L5", "L6", "L7", "L8", "L9", "L10"):
+        assert f"| {row}" in verified, row
+    assert "not verified" in verified.lower() or "not run" in verified.lower()
+
+
+def test_status_and_agent_describe_the_feature_and_its_open_gates() -> None:
+    assert "Langfuse" in STATUS and "has not been run against a real Langfuse server" in flat(STATUS)
+    assert "5.4.0" in STATUS
+    assert "Telemetry" in AGENT and "rag.query" in AGENT and "llm.synthesizer" in AGENT
+
+
+def test_the_process_doc_lists_observability_tests_and_every_name_exists() -> None:
+    body = section(PROCESS, "## Observability testing rules")
+    names = re.findall(r"`(test_[a-z0-9_]+)`", body)
+    assert len(names) >= 12
+    sources = "\n".join(p.read_text(encoding="utf-8") for p in (REPO / "tests").rglob("test_*.py"))
+    missing = [n for n in names if not re.search(rf"def {n}\(", sources)]
+    assert not missing, missing
+
+
+def test_no_doc_uses_the_word_stacked_for_this_feature() -> None:
+    for name, text in (("README", README), ("TECH_STACK", TECH), ("STATUS", STATUS), ("PROCESS", PROCESS)):
+        assert "stacked" not in text.lower(), name

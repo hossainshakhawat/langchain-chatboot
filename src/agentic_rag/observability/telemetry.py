@@ -50,25 +50,22 @@ _FAILURES_BY_CODE = re.compile(r"^failures_[A-Z][A-Z0-9_]{1,39}$")
 #: key -> shape. ``count`` int >= 0, ``number`` finite float or int >= 0, ``flag`` bool, the rest are string shapes.
 METADATA_FIELDS: dict[str, str] = {
     # identity and structure
-    "request_id": "id", "task_id": "task", "node": "enum", "role": "enum", "provider": "enum",
+    "request_id": "id", "task_id": "task", "role": "enum", "provider": "enum",
     # outcome
     "status": "enum", "answer_mode": "enum", "deadline_hit": "enum", "error_code": "code", "error_type": "name",
     # model identity (names from configuration or the client object, never user data)
-    "model": "name", "model_class": "name",
+    "model": "name",
     # counts
-    "attempts": "count", "hits": "count", "chunks": "count", "context_chunks": "count", "citations": "count",
+    "attempts": "count", "hits": "count", "context_chunks": "count", "citations": "count",
     "planned_tasks": "count", "agents_total": "count", "agents_ok": "count", "agents_failed": "count",
     "agents_skipped": "count", "agents_timeout": "count", "rounds": "count", "input_tokens": "count",
     "output_tokens": "count", "llm_calls": "count", "question_chars": "count", "answer_chars": "count",
-    "sub_question_chars": "count", "filters": "count", "top_k": "count", "max_agents": "count", "sources": "count",
     "documents_seen": "count", "documents_ingested": "count", "documents_skipped": "count",
-    "chunks_upserted": "count", "chunks_deleted": "count", "failures": "count", "budget_max_tokens": "count",
+    "chunks_upserted": "count", "chunks_deleted": "count", "failures": "count",
     # numbers
-    "latency_ms": "number", "top_score": "number", "min_score": "number", "timeout_s": "number",
-    "soft_deadline_s": "number", "request_timeout_s": "number",
+    "latency_ms": "number", "top_score": "number", "timeout_s": "number",
     # flags
-    "degraded": "flag", "plan_degraded": "flag", "tokens_estimated": "flag", "reset": "flag", "skipped": "flag",
-    "budget_exceeded": "flag",
+    "degraded": "flag", "plan_degraded": "flag", "tokens_estimated": "flag", "reset": "flag",
 }  # fmt: skip
 _COUNT_MAX = 10**12
 

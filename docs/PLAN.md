@@ -147,7 +147,7 @@ flowchart LR
 
 ## Observability design (Langfuse, optional)
 
-**Goal.** Monitor the agents (latency, tokens, retries, errors, deadline and budget events, retrieval counts and scores) in a **self-hosted Langfuse on this machine**, without weakening G9 (no document text leaves the machine). Decision record: [AD6](TECH_STACK.md#decisions). Status: designed on branch `feat/langfuse-observability`; see [STATUS](STATUS.md) for what is verified.
+**Goal.** Monitor the agents (latency, tokens, retries, errors, deadline and budget events, retrieval counts and scores) in a **self-hosted Langfuse on this machine**, without weakening G9 (no document text leaves the machine). Decision record: [AD6](TECH_STACK.md#decisions). Status: implemented on branch `feat/langfuse-observability` (O1 to O7); what is verified and what is not: see [STATUS](STATUS.md).
 
 **Constraints that shape the design.**
 

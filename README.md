@@ -77,6 +77,123 @@ rejects an inconsistent set and warns when a query's own steps could outlast the
 
 `privacy.offline: true` forbids even inbound Hub traffic; leave it `false` until your models and datasets are cached.
 
+## Observability (optional): monitor the agents in a self-hosted Langfuse
+
+Off by default. Nothing is imported, connected or sent until `observability.langfuse.enabled: true`. When it is on,
+each `rag query` / `POST /query` is one trace (the graph run, each node, each model call with latency, retries and
+token usage) and each ingest run is one trace (counts only). **The same rule as the model endpoints applies: the
+Langfuse host must be on this machine** (loopback, or an exact private IP you listed in `privacy.allowed_hosts`);
+Langfuse Cloud or any other host fails startup with `PRIVACY_VIOLATION` (`kind: observability`) unless
+`privacy.allow_remote_providers` is true (the unsupported, logged escape hatch). LangSmith stays rejected.
+
+**What is sent (metadata only, by default).** Structure (trace, span names, parent/child), the fields below and nothing
+else. **What is never sent unless you set `capture_content: true`:** the question, prompts, model outputs, document
+text, source names and file paths. Even with `capture_content: true` the metadata fields stay the same and the host
+stays loopback-only. One redaction layer (`observability/telemetry.py`) allows only the keys below with values of the
+stated shape (anything else is dropped and counted), and a second filter in the SDK adapter removes every other
+attribute before a batch leaves the process. Ingest spans never carry content, whatever the setting.
+
+Shapes: `id` 4-32 hex characters; `task` like `r0-1`; `enum` lowercase letters, digits, `_` (at most 32); `code` an
+upper-case error code; `name` a short model or exception class name (letters, digits, `_ . : / @ + -`); `count` an
+integer >= 0; `number` a finite number >= 0; `flag` true or false.
+
+| Field | Shape | Meaning |
+|---|---|---|
+| `request_id` | id | the query's or ingest run's id (the same as `QueryResult.request_id`) |
+| `task_id` | task | the retrieval task (`r<round>-<index>`) |
+| `role` | enum | `dispatcher`, `synthesizer` or `embed` |
+| `provider` | enum | the configured provider (`ollama`, `openai_compatible`, `huggingface_local`) |
+| `status` | enum | answer status or agent status (`answered`, `ok`, `failed`, ...) |
+| `answer_mode` | enum | `llm` or `extractive` |
+| `deadline_hit` | enum | `none`, `soft` or `hard` |
+| `error_code` | code | a `RagError` code, `TIMEOUT` or `CANCELLED` (never the message) |
+| `error_type` | name | the class name of an unexpected exception (never its message) |
+| `model` | name | the configured model name |
+| `attempts` | count | tries of a retrieval agent |
+| `hits` | count | chunks a retrieval agent returned |
+| `context_chunks` | count | chunks in the synthesizer's context |
+| `citations` | count | citations in the answer |
+| `planned_tasks` | count | sub-questions the dispatcher planned |
+| `agents_total` | count | retrieval agents in this round |
+| `agents_ok` | count | agents that ended `ok` |
+| `agents_failed` | count | agents that ended `failed` |
+| `agents_skipped` | count | agents skipped by the soft deadline |
+| `agents_timeout` | count | agents that timed out |
+| `rounds` | count | rewrite rounds (0 in M1) |
+| `input_tokens` | count | input tokens of a call or the whole query (estimated when the server reports none) |
+| `output_tokens` | count | output tokens, same rule |
+| `llm_calls` | count | completed model calls in the query |
+| `question_chars` | count | length of the question (the text itself is not sent) |
+| `answer_chars` | count | length of the answer |
+| `documents_seen` | count | ingest: documents found |
+| `documents_ingested` | count | ingest: documents written |
+| `documents_skipped` | count | ingest: documents unchanged |
+| `chunks_upserted` | count | ingest: chunks written |
+| `chunks_deleted` | count | ingest: stale chunks removed |
+| `failures` | count | ingest: documents that failed |
+| `failures_<CODE>` | count | ingest: failures per error code, such as `failures_NO_TEXT_LAYER` |
+| `latency_ms` | number | a retrieval agent's latency |
+| `top_score` | number | best similarity score of an agent's hits |
+| `timeout_s` | number | the timeout that applied to a model call |
+| `degraded` | flag | the result is degraded |
+| `plan_degraded` | flag | the dispatcher fell back to the original question |
+| `tokens_estimated` | flag | token counts were estimated (chars / 4), not reported by the server |
+| `reset` | flag | ingest ran with `--reset` |
+
+Span names: `rag.query`, `dispatcher`, `retrieval_agent` (a Langfuse *retriever*), `aggregate`, `synthesizer`,
+`llm.dispatcher` / `llm.synthesizer` (Langfuse *generations*, with model and token usage), `embed` (an *embedding*),
+`rag.ingest`.
+
+**Failure isolation.** Langfuse down, slow, full or misconfigured never fails, slows or changes a query or an ingest.
+Spans are handed to a background exporter; at most `queue_size` are in flight and the rest are dropped and counted;
+export errors are counted and logged once; flush at exit is bounded by `flush_timeout_s`. The counters (`spans_dropped`,
+`export_failures`, `errors`, `redacted_fields`, `flush_timeouts`, `pending`, ...) are in `GET /health` under
+`observability` when monitoring is on (numbers only) and in the `observability_summary` log line at shutdown. Startup
+fails only for **config** errors: a host the guard rejects, a missing or malformed key variable, a bad value, or the
+SDK not installed. An unreachable server is not a startup error.
+
+**Run Langfuse locally** (from the Langfuse self-hosting docs for Docker Compose, checked 2026-12-30; look at the
+current page before you copy anything): needs git, openssl, Docker with Compose, about 4 cores, 16 GiB of memory and
+100 GiB of disk for the whole stack.
+
+```bash
+git clone https://github.com/langfuse/langfuse.git && cd langfuse
+# create .env with random secrets: use the script on https://langfuse.com/self-hosting/deployment/docker-compose
+# edit docker-compose.yml so the web port is published on loopback only:  "127.0.0.1:3000:3000"
+# (the default mapping "3000:3000" publishes it on every interface; the same for MinIO "9090:9000")
+docker compose up -d
+curl -sf http://127.0.0.1:3000/api/public/health      # {"status":"OK",...} after 2 to 3 minutes
+```
+
+Open `http://127.0.0.1:3000`, sign up, create an organization and a project, and copy the project's API keys. Or
+pre-create them with the `LANGFUSE_INIT_*` variables (headless initialization, see the docs). Put the **keys in
+environment variables, never in a file**:
+
+```bash
+uv sync --extra observability
+export LANGFUSE_PUBLIC_KEY=...   # the variable NAMES are configurable: observability.langfuse.public_key_env / secret_key_env
+export LANGFUSE_SECRET_KEY=...
+```
+
+```yaml
+observability:
+  langfuse: {enabled: true, host: "http://127.0.0.1:3000", capture_content: false, sample_rate: 1.0}
+```
+
+`rag config validate` checks the host and the key formats (it does not contact the server). The Langfuse **server** is
+a separate program with its own outbound behaviour and its own containers: this repository does not control or verify
+what it sends. Treat it like the model server: bind it to loopback and apply the same default-deny outbound rule.
+`LANGFUSE_HOST`, `LANGFUSE_BASE_URL`, `OTEL_EXPORTER_*` and proxy variables in the environment are ignored by this
+integration (a warning is logged); only `observability.langfuse.host` is used. `LANGFUSE_DEBUG=true` makes the SDK log
+verbosely to the local log; it is not a network path, but leave it off with `capture_content: true`.
+
+**Verification status.** The adapter was tested against the real Langfuse Python SDK **5.4.0** (Python 3.11 and 3.12)
+and a fake HTTP server on loopback that records what it receives. It has not been run against a real Langfuse server:
+whether Langfuse accepts these spans and shows them as expected is unconfirmed. An optional live test
+(`uv run pytest -m live tests/live/test_langfuse_live.py`, with `RAG_LIVE_LANGFUSE_HOST`, `RAG_LIVE_LANGFUSE_PUBLIC_KEY`
+and `RAG_LIVE_LANGFUSE_SECRET_KEY` set) is provided and has not been run. Details: [TECH_STACK](docs/TECH_STACK.md#decisions)
+(AD6) and [STATUS](docs/STATUS.md).
+
 ## Tests
 
 ```bash

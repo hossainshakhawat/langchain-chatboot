@@ -152,6 +152,21 @@ Small local models return malformed output more often (RK12). The **dispatcher**
 
 Slow local models reach the soft and hard deadlines more often, so the extractive fallback matters more than it would with a hosted model (RK10).
 
+## Telemetry (optional monitoring)
+
+The graph, the nodes and `guarded_call` report to a `Telemetry` facade (`observability/telemetry.py`) reached through a `ContextVar`: `RagApp.query` and `RagApp.ingest` set it, and with monitoring off it is a shared no-op, so no node asks "is Langfuse on". Layering: `observability` sits between `config` and `runtime` (see the layering test), imports no SDK, and the adapter (`observability/langfuse_backend.py`) is imported only when `observability.langfuse.enabled`. Spans (one trace per query or ingest run; names and fields in the [README](../README.md#observability-optional-monitor-the-agents-in-a-self-hosted-langfuse)):
+
+| Span | Where | Fields set |
+|---|---|---|
+| `rag.query` | `graph/run.py: run_query` (root) | `request_id`, `question_chars`; at the end `status`, `answer_mode`, `degraded`, `deadline_hit`, `rounds`, `citations`, `answer_chars`, token and call totals; on failure `error_code` |
+| `dispatcher` | the node | `planned_tasks`, `plan_degraded` |
+| `retrieval_agent` (retriever) | one per `Send` task, concurrent, each its own child | `task_id`, `status`, `attempts`, `latency_ms`, `hits`, `top_score`, `error_code` |
+| `aggregate`, `synthesizer` | the nodes | agent counts, `context_chunks`, `deadline_hit`; `status`, `answer_mode`, `citations`, `degraded` |
+| `llm.dispatcher`, `llm.synthesizer`, `embed` | `runtime.guarded_call`, once per attempt, so a retry is a second span | `role`, `model`, `provider`, `timeout_s`, tokens (`tokens_estimated` when the server reported none); `error_code` is `BUDGET_EXCEEDED`, `TIMEOUT`, `CANCELLED` or the exception class |
+| `rag.ingest` | `RagApp.ingest` | document and chunk counts, `failures`, `failures_<CODE>`, `reset` |
+
+A span records an exception's **code or class name, never its message** (messages can hold text), and re-raises it unchanged; cancellation (the hard deadline) closes every open span with `CANCELLED`. The usage numbers on the spans come from the same `UsageTracker.record` that feeds `QueryResult.usage`, so the two always agree. Failures of the monitoring itself never reach the request: they are counted (`GET /health`, `observability`) and the request result is identical with monitoring off, on or broken (tests in [PROCESS](PROCESS.md#observability-testing-rules)). `RagApp.close()` flushes with a timeout; the CLI calls it after `query` and `ingest`.
+
 ## Agent-level tests
 
 Failure rows F9-F15, F19 and F22 are in the matrix in [Testing strategy](PROCESS.md#testing-strategy); the pure parts are tested in M1.9 and the nodes in M1.10 ([Task breakdown](PLAN.md#task-breakdown)). The tests that need the agent design to read:

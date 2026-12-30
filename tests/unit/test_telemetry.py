@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import random
+import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -360,3 +361,12 @@ def test_none_means_absent_it_is_not_a_redaction() -> None:
         span.set(role=None, status="ok")
     assert backend.span("n")["attrs"] == {"provider": "ollama", "status": "ok"}
     assert tel.stats()["redacted_fields"] == 0
+
+
+def test_every_allowed_field_is_emitted_by_some_call_site_so_the_allow_list_is_no_wider_than_needed() -> None:
+    from pathlib import Path
+
+    src = Path(__file__).resolve().parents[2] / "src" / "agentic_rag"
+    text = "\n".join(p.read_text(encoding="utf-8") for p in src.rglob("*.py") if p.name != "telemetry.py")
+    unused = [k for k in METADATA_FIELDS if not re.search(rf"\b{k}\s*=", text)]
+    assert unused == [], unused
