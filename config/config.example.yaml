@@ -78,3 +78,15 @@ limits:
   extractive_max_chunks: 5
   max_tokens_per_request: 60000
 api: {host: 127.0.0.1, port: 8080, token_env: null, max_concurrent_queries: 1}
+observability:
+  langfuse:                        # optional monitoring in a SELF-HOSTED Langfuse on this machine (README: Observability)
+    enabled: false                 # off by default; needs the extra: uv sync --extra observability
+    host: null                     # e.g. http://127.0.0.1:3000 (loopback, or an exact IP in privacy.allowed_hosts)
+    public_key_env: LANGFUSE_PUBLIC_KEY   # NAMES of environment variables; the keys themselves never go in a file
+    secret_key_env: LANGFUSE_SECRET_KEY   # pragma: allowlist secret (an env-var NAME)
+    sample_rate: 1.0               # share of traces sent (decided per trace)
+    capture_content: false         # false: metadata only. true: also prompts, answers, questions, document text
+    max_content_chars: 2000        # per captured field (only with capture_content: true)
+    queue_size: 1000               # spans admitted but not yet exported; more are dropped and counted
+    export_timeout_s: 3            # one export request
+    flush_timeout_s: 2             # bound on the flush at shutdown

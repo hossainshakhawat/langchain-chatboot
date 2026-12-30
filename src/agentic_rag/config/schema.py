@@ -243,6 +243,28 @@ class ApiConfig(Model):
     max_concurrent_queries: Literal[1] = 1
 
 
+ENV_NAME_PATTERN = r"^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+
+
+class LangfuseConfig(Model):
+    """Optional Langfuse monitoring (TECH_STACK: AD6). Off by default; keys are env-var NAMES, never values."""
+
+    enabled: bool = False
+    host: str | None = None  # a loopback (or exact allowed private) URL; the privacy guard checks it
+    public_key_env: str = Field(default="LANGFUSE_PUBLIC_KEY", pattern=ENV_NAME_PATTERN)
+    secret_key_env: str = Field(default="LANGFUSE_SECRET_KEY", pattern=ENV_NAME_PATTERN)
+    sample_rate: float = Field(default=1.0, ge=0.0, le=1.0)  # per trace, decided at the trace root
+    capture_content: bool = False  # True sends prompts, outputs, questions and document text (loopback only)
+    max_content_chars: int = Field(default=2000, ge=1, le=20000)  # per captured field
+    queue_size: int = Field(default=1000, ge=10, le=2048)  # spans admitted but not yet exported; more are dropped
+    export_timeout_s: float = Field(default=3.0, gt=0, le=30)  # per export request
+    flush_timeout_s: float = Field(default=2.0, gt=0, le=30)  # bound on the flush at shutdown
+
+
+class ObservabilityConfig(Model):
+    langfuse: LangfuseConfig = Field(default_factory=LangfuseConfig)
+
+
 class AppConfig(Model):
     version: Literal[1] = 1
     app: AppSection = Field(default_factory=AppSection)
@@ -258,4 +280,5 @@ class AppConfig(Model):
     ingest: IngestConfig = Field(default_factory=IngestConfig)
     limits: LimitsConfig = Field(default_factory=LimitsConfig)
     api: ApiConfig = Field(default_factory=ApiConfig)
+    observability: ObservabilityConfig = Field(default_factory=ObservabilityConfig)
     # Cross-field rules live in config/rules.py because they must name the offending field.

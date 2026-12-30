@@ -201,6 +201,18 @@ limits:
   extractive_max_chunks: 5
   max_tokens_per_request: 60000    # estimated tokens (chars/4) when the server reports no usage
 api: {host: 127.0.0.1, port: 8080, token_env: null, max_concurrent_queries: 1}   # `rag serve`; token_env = NAME of an env var holding one static bearer token; null = no auth (loopback bind only; Host and Origin are still checked); max_concurrent_queries is 1 in M1: a second concurrent request gets BUSY
+observability:                     # optional, off by default (AD6, README: Observability)
+  langfuse:
+    enabled: false                 # needs the extra: uv sync --extra observability
+    host: null                     # http://127.0.0.1:3000 style; the privacy guard applies the model-endpoint rule (kind: observability)
+    public_key_env: LANGFUSE_PUBLIC_KEY   # NAMES of environment variables; the keys never go in a file
+    secret_key_env: LANGFUSE_SECRET_KEY
+    sample_rate: 1.0               # share of traces sent, decided per trace
+    capture_content: false         # false: metadata only; true: prompts, answers, questions, document text too
+    max_content_chars: 2000        # per captured field
+    queue_size: 1000               # spans admitted but not yet exported (10..2048); more are dropped and counted
+    export_timeout_s: 3            # one export request
+    flush_timeout_s: 2             # bound on the flush at shutdown
 evaluation: {dataset: eval/datasets/fixture.jsonl, ks: [1, 3, 5], thresholds: {hit_rate_at_5: 0.80, citation_validity: 1.00}}   # [M2.7]
 ```
 
