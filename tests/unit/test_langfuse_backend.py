@@ -338,6 +338,13 @@ def test_a_missing_sdk_is_a_config_error_with_the_install_hint(monkeypatch: pyte
     assert info.value.details["field"] == "observability.langfuse.enabled"
 
 
+def test_building_the_telemetry_does_not_announce_the_enabled_state_a_second_time() -> None:
+    with fake_langfuse() as server, structlog.testing.capture_logs() as logs:
+        tel = telemetry(server.url)
+        tel.shutdown()
+    assert [e for e in logs if e["event"] == "observability_langfuse_enabled"] == []  # the guard logs it once
+
+
 def test_a_disabled_config_builds_the_shared_no_op_without_importing_the_sdk() -> None:
     cfg = make_config()
     tel = build_telemetry(cfg, env={})

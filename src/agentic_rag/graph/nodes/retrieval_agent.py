@@ -12,6 +12,7 @@ from langgraph.runtime import Runtime
 from agentic_rag.errors import BudgetExceeded
 from agentic_rag.graph.deps import GraphDeps
 from agentic_rag.graph.state import AgentTaskInput
+from agentic_rag.observability import current_telemetry
 from agentic_rag.runtime import RunContext, error_info, guarded_call, run_with_policy
 from agentic_rag.types import AgentResult, ErrorInfo, RetrievedChunk, ScoredChunk
 
@@ -25,7 +26,7 @@ def to_retrieved(hit: ScoredChunk) -> RetrievedChunk:
 def make_retrieval_agent(deps: GraphDeps):
     cfg = deps.cfg
 
-    async def retrieval_agent(payload: AgentTaskInput, runtime: Runtime[RunContext]) -> dict[str, Any]:
+    async def search_task(payload: AgentTaskInput, runtime: Runtime[RunContext]) -> dict[str, Any]:
         ctx, task = runtime.context, payload["task"]
         started = time.monotonic()
 
@@ -67,6 +68,8 @@ def make_retrieval_agent(deps: GraphDeps):
                         lambda: deps.embeddings.aembed_query(question),
                         timeout_s=cfg.agents.agent_timeout_s,
                         est_tokens=len(question) // 4,
+                        describe_input=lambda: question,
+                        **deps.identity("embed"),
                     )
                 if ctx.deadline.soft_passed():
                     skipped = True
@@ -95,6 +98,21 @@ def make_retrieval_agent(deps: GraphDeps):
             info = error_info(exc)
             crash = ErrorInfo(code="AGENT_CRASH", message="The retrieval agent crashed.", details=info.details)
             return finish("failed", [], crash, 0)
+
+    async def retrieval_agent(payload: AgentTaskInput, runtime: Runtime[RunContext]) -> dict[str, Any]:
+        with current_telemetry().span("retrieval_agent", kind="retriever", task_id=payload["task"]["task_id"]) as span:
+            out = await search_task(payload, runtime)
+            result: AgentResult = out["agent_results"][0]
+            span.set(
+                status=result.status,
+                attempts=result.attempts,
+                latency_ms=result.latency_ms,
+                hits=len(result.chunks),
+                top_score=max((c.score for c in result.chunks), default=None),
+                error_code=result.error.code if result.error else None,
+            )
+            span.content(input=payload["task"]["sub_question"])
+            return out
 
     return retrieval_agent
 

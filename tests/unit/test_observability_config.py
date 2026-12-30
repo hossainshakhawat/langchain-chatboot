@@ -191,11 +191,13 @@ def test_langfuse_environment_variables_are_ignored_with_a_warning_when_enabled(
     assert ignored and set(ignored[0]["variables"]) == {"LANGFUSE_HOST", "LANGFUSE_BASE_URL"}
 
 
-def test_set_telemetry_env_forces_the_langsmith_vars_off_and_disables_the_sdk_when_langfuse_is_off() -> None:
+def test_set_telemetry_env_forces_the_langsmith_vars_off_and_leaves_the_langfuse_switch_alone() -> None:
+    os.environ.pop("LANGFUSE_TRACING_ENABLED", None)
     set_telemetry_env(make_config())
     for var in ("LANGCHAIN_TRACING_V2", "LANGSMITH_TRACING", "LANGCHAIN_TRACING", "LANGSMITH_TRACING_V2"):
         assert os.environ[var] == "false"
-    assert os.environ["LANGFUSE_TRACING_ENABLED"] == "false"
+    # nothing imports the SDK when it is off, and a process hosting a second, enabled app must not be disabled by this
+    assert "LANGFUSE_TRACING_ENABLED" not in os.environ
 
 
 def test_set_telemetry_env_when_enabled_keeps_langsmith_off_and_turns_media_upload_off() -> None:

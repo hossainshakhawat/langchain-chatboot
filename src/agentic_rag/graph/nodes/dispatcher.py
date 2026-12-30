@@ -14,6 +14,7 @@ from agentic_rag.graph.planning import normalize_plan
 from agentic_rag.graph.prompts import DISPATCHER, USER_DISPATCH
 from agentic_rag.graph.schemas import DispatchPlan
 from agentic_rag.graph.state import RagState
+from agentic_rag.observability import current_telemetry
 from agentic_rag.runtime import RunContext, guarded_call, run_with_policy
 
 log = structlog.get_logger("agentic_rag.graph")
@@ -31,7 +32,7 @@ def content_text(content: Any) -> str:
 def make_dispatcher(deps: GraphDeps):
     cfg = deps.cfg
 
-    async def dispatcher(state: RagState, runtime: Runtime[RunContext]) -> dict[str, Any]:
+    async def plan_questions(state: RagState, runtime: Runtime[RunContext]) -> dict[str, Any]:
         ctx, question = runtime.context, state["question"]
         cap = cfg.dispatcher.max_subquestions
         if cfg.dispatcher.strategy == "passthrough":
@@ -59,6 +60,8 @@ def make_dispatcher(deps: GraphDeps):
                 call,
                 timeout_s=cfg.models.roles.dispatcher.timeout_s,
                 est_tokens=sum(len(str(m.content)) for m in messages) // 4,
+                describe_input=lambda: [str(m.content) for m in messages],
+                **deps.identity("dispatcher"),
             )
 
         outcome = await run_with_policy(
@@ -95,5 +98,12 @@ def make_dispatcher(deps: GraphDeps):
             "sub_questions_history": [t["sub_question"] for t in tasks],
             "plan_degraded": degraded,
         }
+
+    async def dispatcher(state: RagState, runtime: Runtime[RunContext]) -> dict[str, Any]:
+        with current_telemetry().span("dispatcher") as span:
+            out = await plan_questions(state, runtime)
+            span.set(planned_tasks=len(out["plan"]), plan_degraded=out["plan_degraded"])
+            span.content(input=state["question"], output=lambda: [t["sub_question"] for t in out["plan"]])
+            return out
 
     return dispatcher

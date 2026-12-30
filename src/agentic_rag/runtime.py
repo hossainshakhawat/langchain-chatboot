@@ -14,6 +14,7 @@ from typing import Any, Generic, Literal, TypeVar
 import httpx
 
 from agentic_rag.errors import BudgetExceeded, RagError
+from agentic_rag.observability import current_telemetry
 from agentic_rag.types import AgentResult, ErrorInfo, Usage
 
 T = TypeVar("T")
@@ -43,10 +44,12 @@ class UsageTracker:
         if self.total_tokens() >= self.max_tokens:
             raise BudgetExceeded({"max_tokens_per_request": self.max_tokens, "used": self.total_tokens()})
 
-    def record(self, role: str, result: object, est_tokens: int = 0) -> None:
+    def record(self, role: str, result: object, est_tokens: int = 0) -> tuple[int, int, bool]:
+        """Add one call to the totals. Returns ``(input_tokens, output_tokens, estimated)`` for this call."""
         if isinstance(result, dict) and "raw" in result:  # structured output with include_raw
             result = result["raw"]
         meta = getattr(result, "usage_metadata", None)
+        estimated = not meta
         if meta:
             tokens_in = int(meta.get("input_tokens", 0))
             tokens_out = int(meta.get("output_tokens", 0))
@@ -59,6 +62,7 @@ class UsageTracker:
             self._output += tokens_out
             self._calls += 1
             self.by_role[role] = self.by_role.get(role, 0) + 1
+        return tokens_in, tokens_out, estimated
 
     def snapshot(self) -> Usage:
         with self._lock:
@@ -106,6 +110,18 @@ class RunContext:
 # ---------------------------------------------------------------- guarded calls
 
 
+def _output_text(result: object) -> str:
+    """What a model call produced, as text. Only evaluated when content capture is on."""
+    if isinstance(result, dict) and "raw" in result:
+        result = result["raw"]
+    content = getattr(result, "content", None)
+    if isinstance(content, str):
+        return content
+    if isinstance(result, list):  # an embedding vector: not text worth keeping
+        return f"<vector of {len(result)} floats>"
+    return str(content if content is not None else "")
+
+
 async def guarded_call(
     tracker: UsageTracker,
     gates: Gates | None,
@@ -114,15 +130,35 @@ async def guarded_call(
     *,
     timeout_s: float | None,
     est_tokens: int = 0,
+    model: str | None = None,
+    provider: str | None = None,
+    describe_input: Callable[[], Any] | None = None,
 ) -> T:
-    """The only way code calls a model: budget check, optional gate, timeout, usage record."""
-    tracker.check_budget()
-    async with gates.llm if gates else nullcontext():
+    """The only way code calls a model: budget check, optional gate, timeout, usage record.
+
+    One span per call (``llm.<role>`` or ``embed``) reports the budget, timeout and usage that are enforced here;
+    ``model``, ``provider`` and ``describe_input`` only feed monitoring (content only when capture is on).
+    """
+    embedding = role == "embed"
+    with current_telemetry().span(
+        "embed" if embedding else f"llm.{role}",
+        kind="embedding" if embedding else "generation",
+        role=role,
+        model=model,
+        provider=provider,
+        timeout_s=timeout_s,
+    ) as span:
+        if describe_input is not None:
+            span.content(input=describe_input)
         tracker.check_budget()
-        async with asyncio.timeout(timeout_s):
-            result = await fn()
-    tracker.record(role, result, est_tokens)
-    return result
+        async with gates.llm if gates else nullcontext():
+            tracker.check_budget()
+            async with asyncio.timeout(timeout_s):
+                result = await fn()
+        tokens_in, tokens_out, estimated = tracker.record(role, result, est_tokens)
+        span.set(input_tokens=tokens_in, output_tokens=tokens_out, tokens_estimated=estimated)
+        span.content(output=lambda: _output_text(result))
+        return result
 
 
 def is_transient(exc: BaseException) -> bool:

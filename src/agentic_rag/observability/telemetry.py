@@ -311,6 +311,8 @@ class GuardedTelemetry:
         clean: dict[str, Any] = {}
         dropped = 0
         for key, value in attrs.items():
+            if value is None:  # absent, not rejected
+                continue
             if _valid(key, value):
                 clean[key] = value
             else:

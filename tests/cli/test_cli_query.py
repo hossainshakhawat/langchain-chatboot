@@ -135,6 +135,9 @@ def test_query_options_reach_the_app(tmp_path: Path, monkeypatch: pytest.MonkeyP
     seen: dict[str, Any] = {}
 
     class StubApp:
+        def close(self) -> None:
+            return None
+
         async def query(self, question: str, **kwargs: Any) -> QueryResult:
             seen.update(question=question, **kwargs)
             return QueryResult(request_id="r", status="insufficient_evidence", answer="none")

@@ -21,53 +21,7 @@ from agentic_rag.observability import (
     current_telemetry,
     use_telemetry,
 )
-
-CANARY = "CANARYtext-ZZZ-9q"  # not hex, has capitals: cannot pass any per-key shape rule
-
-
-class FakeBackend:
-    def __init__(self) -> None:
-        self.starts: list[dict[str, Any]] = []
-        self.updates: list[dict[str, Any]] = []
-        self.ends: list[Any] = []
-        self.flushes: list[float] = []
-        self.shutdowns: list[float] = []
-        self.sink: Any = None
-        self.fail: set[str] = set()
-        self.flush_seconds = 0.0
-
-    def bind(self, sink: Any) -> None:
-        self.sink = sink
-
-    def start(self, name: str, kind: str, parent: Any, attrs: dict[str, Any]) -> Any:
-        if "start" in self.fail:
-            raise RuntimeError(f"backend down {CANARY}")
-        handle = {"id": len(self.starts), "name": name}
-        self.starts.append({"handle": handle, "name": name, "kind": kind, "parent": parent, "attrs": dict(attrs)})
-        return handle
-
-    def update(self, handle: Any, attrs: dict[str, Any], *, input: Any = None, output: Any = None, error: bool = False) -> None:  # noqa: A002
-        if "update" in self.fail:
-            raise RuntimeError("update failed")
-        self.updates.append({"handle": handle, "attrs": dict(attrs), "input": input, "output": output, "error": error})
-
-    def end(self, handle: Any) -> None:
-        if "end" in self.fail:
-            raise RuntimeError("end failed")
-        self.ends.append(handle)
-
-    def flush(self, timeout_s: float) -> None:
-        if "flush" in self.fail:
-            raise RuntimeError("flush failed")
-        time.sleep(self.flush_seconds)
-        self.flushes.append(timeout_s)
-
-    def shutdown(self, timeout_s: float) -> None:
-        time.sleep(self.flush_seconds)
-        self.shutdowns.append(timeout_s)
-
-    def everything(self) -> str:
-        return repr((self.starts, self.updates, self.ends))
+from tests.fake_backend import CANARY, FakeBackend
 
 
 def make(backend: FakeBackend | None = None, **kwargs: Any) -> tuple[GuardedTelemetry, FakeBackend]:
@@ -398,3 +352,11 @@ def test_stats_shape_is_stable_and_has_no_text() -> None:
     }  # fmt: skip
     assert all(isinstance(v, bool | int) for v in stats.values())
     assert threading.active_count() >= 1
+
+
+def test_none_means_absent_it_is_not_a_redaction() -> None:
+    tel, backend = make()
+    with tel.span("n", model=None, provider="ollama") as span:
+        span.set(role=None, status="ok")
+    assert backend.span("n")["attrs"] == {"provider": "ollama", "status": "ok"}
+    assert tel.stats()["redacted_fields"] == 0

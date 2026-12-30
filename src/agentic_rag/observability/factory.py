@@ -21,7 +21,7 @@ def build_telemetry(cfg: AppConfig, env: Mapping[str, str] | None = None) -> Tel
     if not lf.enabled:
         return NOOP
     environ = os.environ if env is None else env
-    host = check_observability(cfg, environ)
+    host = check_observability(cfg, environ, announce=False)  # enforce_privacy already announced it
     assert host is not None
     try:
         from agentic_rag.observability.langfuse_backend import build_langfuse_backend

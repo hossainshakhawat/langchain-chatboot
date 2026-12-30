@@ -349,6 +349,8 @@ class _Run:
                 lambda: self.p.embeddings.aembed_documents(texts),
                 timeout_s=cfg.models.embeddings.timeout_s,
                 est_tokens=chars // 4,
+                model=cfg.models.embeddings.model,
+                provider=cfg.models.embeddings.provider,
             )
 
         outcome = await run_with_policy(

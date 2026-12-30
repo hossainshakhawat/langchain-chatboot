@@ -193,7 +193,7 @@ LANGFUSE_ENV_HOSTS = ("LANGFUSE_HOST", "LANGFUSE_BASE_URL")
 _KEY_FORMAT = re.compile(r"^[A-Za-z0-9_-]{8,200}$")
 
 
-def check_observability(cfg: AppConfig, env: Mapping[str, str] | None = None) -> str | None:
+def check_observability(cfg: AppConfig, env: Mapping[str, str] | None = None, *, announce: bool = True) -> str | None:
     """Validate ``observability.langfuse`` and return the normalised host (None when it is off).
 
     The host goes through the same loopback / exact-private-IP rule as model endpoints; a remote host needs the
@@ -230,18 +230,19 @@ def check_observability(cfg: AppConfig, env: Mapping[str, str] | None = None) ->
                 {"field": f"{field}.{name_field}", "env": env_name},
             )
     ignored = [v for v in LANGFUSE_ENV_HOSTS if os.environ.get(v)]
-    if ignored:
+    if ignored and announce:
         log.warning("langfuse_env_ignored", variables=ignored, note="observability.langfuse.host is the only host used")
-    log.info(
-        "observability_langfuse_enabled",
-        host=host,
-        capture_content=lf.capture_content,
-        sample_rate=lf.sample_rate,
-        max_content_chars=lf.max_content_chars,
-        queue_size=lf.queue_size,
-        export_timeout_s=lf.export_timeout_s,
-        flush_timeout_s=lf.flush_timeout_s,
-    )
+    if announce:
+        log.info(
+            "observability_langfuse_enabled",
+            host=host,
+            capture_content=lf.capture_content,
+            sample_rate=lf.sample_rate,
+            max_content_chars=lf.max_content_chars,
+            queue_size=lf.queue_size,
+            export_timeout_s=lf.export_timeout_s,
+            flush_timeout_s=lf.flush_timeout_s,
+        )
     return host
 
 
@@ -279,8 +280,6 @@ def set_telemetry_env(cfg: AppConfig) -> None:
         os.environ[var] = "false"
     if cfg.observability.langfuse.enabled:
         os.environ["LANGFUSE_MEDIA_UPLOAD_ENABLED"] = "false"  # the SDK would call its media API for data URIs
-    else:
-        os.environ["LANGFUSE_TRACING_ENABLED"] = "false"  # nothing else in this process may start a Langfuse client
     if cfg.privacy.offline:
         os.environ["HF_HUB_OFFLINE"] = "1"
         os.environ["HF_DATASETS_OFFLINE"] = "1"
