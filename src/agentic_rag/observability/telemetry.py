@@ -24,6 +24,7 @@ import random
 import re
 import threading
 import time
+from collections import deque
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from typing import Any, Literal, Protocol
@@ -242,6 +243,15 @@ class _Span:
         self._tel._content(self._node, input, output)
 
 
+class _WrittenOff:
+    """Spans counted as dropped that the exporter may still report (``spans`` left, written off at ``when``)."""
+
+    __slots__ = ("spans", "when")
+
+    def __init__(self, spans: int, when: float) -> None:
+        self.spans, self.when = spans, when
+
+
 class GuardedTelemetry:
     enabled = True
 
@@ -268,6 +278,7 @@ class GuardedTelemetry:
         self._clock = clock
         self._progress_at = clock()  # last time a closed span left the queue, or started waiting in it
         self._warned_lost = False
+        self._written_off: deque[_WrittenOff] = deque()  # counted as dropped, may still be reported late
         self._rng = rng or random.Random()  # noqa: S311 - sampling, not security
         self._lock = threading.Lock()
         self._closed = False
@@ -299,16 +310,29 @@ class GuardedTelemetry:
             return {"enabled": True, "capture_content": self.capture_content, **self._n, "pending": self._pending}
 
     def _reconcile(self) -> int:
-        """Reclaim closed spans that nobody reported for ``reconcile_after_s``: the SDK or OpenTelemetry swallowed them
-        (a raising export filter, a lost batch). Without this the in-flight count only ever grows. Counted as drops."""
+        """Write off closed spans that nobody reported for ``reconcile_after_s``: the SDK or OpenTelemetry swallowed
+        them (a raising export filter, a lost batch) or the exporter is stalled. Without this the in-flight count
+        only ever grows. They are counted once, as drops; a late report moves them back (see ``released``)."""
         with self._lock:
-            waiting = self._pending - self._open
-            if waiting <= 0 or self._clock() - self._progress_at < self._reconcile_after_s:
+            if self._pending - self._open <= 0 or self._clock() - self._progress_at < self._reconcile_after_s:
                 return 0
-            self._pending = self._open
-            self._n["spans_dropped"] += waiting
-            self._progress_at = self._clock()
-            return waiting
+            return self._write_off_locked()
+
+    def _write_off_locked(self) -> int:
+        """Count every closed span that is still waiting as dropped (the caller holds the lock).
+
+        Keeps ``started == exported + failed + dropped + pending``. The count is remembered so a report that arrives
+        later for these spans subtracts them from ``spans_dropped`` instead of being counted a second time.
+        """
+        waiting = self._pending - self._open
+        if waiting <= 0:
+            return 0
+        now = self._clock()
+        self._pending = self._open
+        self._n["spans_dropped"] += waiting
+        self._written_off.append(_WrittenOff(waiting, now))
+        self._progress_at = now
+        return waiting
 
     def _warn_lost(self, lost: int) -> None:
         if lost and not self._warned_lost:
@@ -321,12 +345,29 @@ class GuardedTelemetry:
             )
 
     def released(self, n: int, ok: bool) -> None:
-        """The backend reports ``n`` spans exported (ok) or lost in a failed export."""
+        """The backend reports ``n`` spans exported (ok) or lost in a failed export.
+
+        The exporter reports the oldest spans first, so a report is applied to spans already written off first (they
+        move from ``spans_dropped`` to exported or failed), then to spans still pending. Anything beyond the spans
+        that exist is ignored: a duplicated report must not break the identity.
+        """
         warn = False
         with self._lock:
-            self._pending = max(0, self._pending - n)
-            self._progress_at = self._clock()
-            self._n["spans_exported" if ok else "export_failures"] += n
+            now = self._clock()
+            while self._written_off and now - self._written_off[0].when > 4 * self._reconcile_after_s:
+                self._written_off.popleft()  # never reported for a long time: lost for good, stays counted as dropped
+            late = 0
+            while self._written_off and late < n:
+                take = min(self._written_off[0].spans, n - late)
+                late += take
+                self._written_off[0].spans -= take
+                if self._written_off[0].spans == 0:
+                    self._written_off.popleft()
+            live = min(n - late, max(0, self._pending - self._open))
+            self._pending -= live
+            self._n["spans_dropped"] -= late
+            self._n["spans_exported" if ok else "export_failures"] += late + live
+            self._progress_at = now
             if not ok and not self._warned_export:
                 self._warned_export = warn = True
         if warn:
@@ -400,8 +441,11 @@ class GuardedTelemetry:
         return node, _Span(self, node)
 
     def _release(self, *, opened: bool = False) -> None:
+        """A span the backend refused: it will never be reported, so it is counted as dropped (not forgotten)."""
         with self._lock:
-            self._pending = max(0, self._pending - 1)
+            if self._pending > 0:
+                self._pending -= 1
+                self._n["spans_dropped"] += 1
             if opened:
                 self._open = max(0, self._open - 1)
 
@@ -486,8 +530,10 @@ class GuardedTelemetry:
 
     def flush(self) -> None:
         if self._bounded(self._backend.flush, "flush"):
-            with self._lock:  # everything handed over so far is now exported or failed
-                self._pending = self._open
+            with self._lock:
+                # Everything handed over so far is now exported or failed (and reported). What is still waiting was
+                # swallowed on the way: count it as dropped, do not forget it.
+                self._write_off_locked()
 
     def shutdown(self) -> None:
         if self._closed:
@@ -501,4 +547,6 @@ class GuardedTelemetry:
                 abandon()
             except Exception:  # noqa: BLE001
                 self._error()
+        with self._lock:
+            self._write_off_locked()  # abandoned at exit: lost, so counted as dropped (not left as pending)
         log.info("observability_summary", **self.stats())

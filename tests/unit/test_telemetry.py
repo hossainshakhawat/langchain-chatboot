@@ -259,6 +259,9 @@ def test_a_dropped_parent_makes_its_whole_subtree_a_no_op_not_orphans() -> None:
 
 def test_a_failed_export_is_counted_and_warned_about_exactly_once() -> None:
     tel, _ = make()
+    for _ in range(6):
+        with tel.span("rag.query"):
+            pass
     with structlog.testing.capture_logs() as logs:
         tel.released(3, False)
         tel.released(2, False)

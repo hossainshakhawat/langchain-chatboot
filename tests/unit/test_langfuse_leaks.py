@@ -142,6 +142,43 @@ def test_a_raising_export_filter_is_reclaimed_counted_as_drops_and_monitoring_re
     assert after["pending"] <= 1 and after["spans_started"] == 10 + 1, "monitoring accepts spans again"
 
 
+def test_flush_after_a_raising_export_filter_counts_the_swallowed_spans_as_dropped(monkeypatch: pytest.MonkeyPatch) -> None:
+    """R2-3, real SDK: ``flush()`` used to set pending to the open count, so swallowed spans vanished uncounted."""
+    import agentic_rag.observability.langfuse_backend as lb
+
+    def boom(capture: bool) -> Any:
+        def mask(*, params: Any) -> Any:
+            raise RuntimeError("filter bug")
+
+        return mask
+
+    monkeypatch.setattr(lb, "export_filter", boom)
+    with fake_langfuse() as server:
+        tel = build(server, queue_size=500)
+        emit(tel, 90)
+        tel.flush()
+        stats = tel.stats()
+        tel.shutdown()
+    assert (stats["spans_started"], stats["spans_exported"], stats["spans_dropped"], stats["pending"]) == (90, 0, 90, 0)
+    assert server.requests == []
+
+
+def test_a_slow_server_at_exit_leaves_the_identity_and_counts_the_abandoned_spans_as_dropped() -> None:
+    """R2-5, real SDK: the spans abandoned when the bounded shutdown gives up are dropped, not 'pending'."""
+    import structlog
+
+    with fake_langfuse() as server:
+        server.delay_s = 0.6
+        tel = build(server, queue_size=600, flush_timeout_s=0.3, export_timeout_s=5)
+        emit(tel, 400)
+        with structlog.testing.capture_logs() as logs:
+            tel.shutdown()
+        (summary,) = [e for e in logs if e["event"] == "observability_summary"]
+    assert summary["pending"] == 0 and summary["spans_dropped"] > 0, summary
+    total = summary["spans_exported"] + summary["export_failures"] + summary["spans_dropped"] + summary["pending"]
+    assert total == summary["spans_started"] == 400, summary
+
+
 def test_a_healthy_slow_exporter_is_not_mistaken_for_a_leak() -> None:
     with fake_langfuse() as server:
         server.delay_s = 0.4
