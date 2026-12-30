@@ -188,6 +188,42 @@ def test_the_remote_hatch_warning_says_what_it_does_and_does_not_enable() -> Non
     assert "METADATA" in event["note"] and "capture_content needs a loopback host" in event["note"]
 
 
+def test_the_content_capture_warning_is_logged_once_per_process_not_once_per_validation() -> None:
+    """R2-4: the config is validated by the loader and again when the application is built (and by `config validate`)."""
+    from agentic_rag.config.privacy import reset_announcements
+
+    reset_announcements()
+    cfg = make_config(**langfuse(capture_content=True))
+    with structlog.testing.capture_logs() as logs:
+        enforce_privacy(cfg)
+        enforce_privacy(cfg)
+        enforce_privacy(cfg)
+    assert [e["event"] for e in logs].count("langfuse_content_capture_enabled") == 1
+    # a different host or setting is a different fact: announced again
+    with structlog.testing.capture_logs() as logs:
+        enforce_privacy(make_config(**langfuse(host="http://127.0.0.2:3000", capture_content=True)))
+    assert [e["event"] for e in logs].count("langfuse_content_capture_enabled") == 1
+
+
+def test_the_remote_hatch_warning_is_also_logged_once_per_process() -> None:
+    from agentic_rag.config.privacy import reset_announcements
+
+    reset_announcements()
+    cfg = make_config(**langfuse(host="https://cloud.langfuse.com"), privacy={"allow_remote_providers": True})
+    with structlog.testing.capture_logs() as logs:
+        enforce_privacy(cfg)
+        enforce_privacy(cfg)
+    assert [e["event"] for e in logs].count("remote_observability_enabled") == 1
+
+
+def test_the_test_suite_resets_the_announcements_between_tests() -> None:
+    """Guards the autouse fixture: this test starts from a clean slate whatever ran before it."""
+    cfg = make_config(**langfuse(capture_content=True))
+    with structlog.testing.capture_logs() as logs:
+        enforce_privacy(cfg)
+    assert [e["event"] for e in logs].count("langfuse_content_capture_enabled") == 1
+
+
 def test_enabled_without_a_host_is_a_config_error_naming_the_field() -> None:
     rejected(
         lambda: enforce_privacy(make_config(observability={"langfuse": {"enabled": True}})),

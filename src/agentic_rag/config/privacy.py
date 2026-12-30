@@ -193,6 +193,22 @@ LANGFUSE_ENV_HOSTS = ("LANGFUSE_HOST", "LANGFUSE_BASE_URL")
 _KEY_FORMAT = re.compile(r"^[A-Za-z0-9_-]{8,200}$")
 
 
+_ANNOUNCED: set[tuple[str, str]] = set()
+
+
+def reset_announcements() -> None:
+    """Forget which one-time warnings were logged (the test suite calls this between tests)."""
+    _ANNOUNCED.clear()
+
+
+def _warn_once(event: str, host: str, **fields: object) -> None:
+    """The config is validated more than once per start (loader, application build): warn once per process."""
+    key = (event, host)
+    if key not in _ANNOUNCED:
+        _ANNOUNCED.add(key)
+        log.warning(event, host=host, **fields)
+
+
 def _require_loopback_for_content(host: str, field: str) -> None:
     """``capture_content: true`` exports question and document text: loopback only, whatever else is allowed.
 
@@ -239,18 +255,18 @@ def check_observability(cfg: AppConfig, env: Mapping[str, str] | None = None, *,
         if not privacy.allow_remote_providers:
             raise
         host = _check_url(lf.host, privacy, f"{field}.host", shape_only=True, **options)  # still a well-formed URL
-        log.warning(
+        _warn_once(
             "remote_observability_enabled",
+            host,
             note="unsupported escape hatch; span METADATA leaves this machine (counts, latencies, model names, error "
             "codes); question, prompt, answer and document text still never do: capture_content needs a loopback host",
-            host=host,
         )
     if lf.capture_content:
         _require_loopback_for_content(host, field)
         if announce:
-            log.warning(
+            _warn_once(
                 "langfuse_content_capture_enabled",
-                host=host,
+                host,
                 note="capture_content is true: questions, prompts, model answers and document text are sent to the "
                 "Langfuse server on this machine and stored there; apply the same care as to the documents",
             )
