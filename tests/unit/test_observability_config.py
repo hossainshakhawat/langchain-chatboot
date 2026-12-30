@@ -216,6 +216,32 @@ def test_the_remote_hatch_warning_is_also_logged_once_per_process() -> None:
     assert [e["event"] for e in logs].count("remote_observability_enabled") == 1
 
 
+def test_the_ignored_environment_and_the_enabled_notice_are_also_logged_once_per_process(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The loader and ``RagApp.build`` both validate: two calls must not log either of them twice."""
+    from agentic_rag.config.privacy import reset_announcements
+
+    reset_announcements()
+    monkeypatch.setenv("LANGFUSE_HOST", "https://cloud.langfuse.com")
+    cfg = make_config(**langfuse())
+    with structlog.testing.capture_logs() as logs:
+        enforce_privacy(cfg)
+        enforce_privacy(cfg)
+    events = [e["event"] for e in logs]
+    assert events.count("langfuse_env_ignored") == 1 and events.count("observability_langfuse_enabled") == 1
+    (ignored,) = [e for e in logs if e["event"] == "langfuse_env_ignored"]
+    assert ignored["variables"] == ["LANGFUSE_HOST"]
+    # a different setting is a different fact: announced again
+    with structlog.testing.capture_logs() as logs:
+        enforce_privacy(make_config(**langfuse(sample_rate=0.5)))
+    assert [e["event"] for e in logs].count("observability_langfuse_enabled") == 1
+    with structlog.testing.capture_logs() as logs:
+        monkeypatch.setenv("LANGFUSE_BASE_URL", "https://cloud.langfuse.com")
+        enforce_privacy(cfg)
+    assert [e["event"] for e in logs].count("langfuse_env_ignored") == 1, "another variable set: another fact"
+
+
 def test_the_test_suite_resets_the_announcements_between_tests() -> None:
     """Guards the autouse fixture: this test starts from a clean slate whatever ran before it."""
     cfg = make_config(**langfuse(capture_content=True))

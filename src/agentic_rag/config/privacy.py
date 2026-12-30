@@ -193,20 +193,28 @@ LANGFUSE_ENV_HOSTS = ("LANGFUSE_HOST", "LANGFUSE_BASE_URL")
 _KEY_FORMAT = re.compile(r"^[A-Za-z0-9_-]{8,200}$")
 
 
-_ANNOUNCED: set[tuple[str, str]] = set()
+_ANNOUNCED: set[tuple[Any, ...]] = set()
 
 
 def reset_announcements() -> None:
-    """Forget which one-time warnings were logged (the test suite calls this between tests)."""
+    """Forget which one-time messages were logged (the test suite calls this between tests)."""
     _ANNOUNCED.clear()
 
 
-def _warn_once(event: str, host: str, **fields: object) -> None:
-    """The config is validated more than once per start (loader, application build): warn once per process."""
-    key = (event, host)
+def _log_once(level: str, event: str, host: str, *, identity: object = None, **fields: object) -> None:
+    """The config is validated more than once per start (loader, application build): log once per process.
+
+    The same event for a different host, or with a different ``identity`` (the settings it reports), is a different
+    fact and is logged again.
+    """
+    key = (event, host, identity)
     if key not in _ANNOUNCED:
         _ANNOUNCED.add(key)
-        log.warning(event, host=host, **fields)
+        getattr(log, level)(event, host=host, **fields)
+
+
+def _warn_once(event: str, host: str, **fields: object) -> None:
+    _log_once("warning", event, host, **fields)
 
 
 def _require_loopback_for_content(host: str, field: str) -> None:
@@ -280,18 +288,24 @@ def check_observability(cfg: AppConfig, env: Mapping[str, str] | None = None, *,
             )
     ignored = [v for v in LANGFUSE_ENV_HOSTS if os.environ.get(v)]
     if ignored and announce:
-        log.warning("langfuse_env_ignored", variables=ignored, note="observability.langfuse.host is the only host used")
-    if announce:
-        log.info(
-            "observability_langfuse_enabled",
-            host=host,
-            capture_content=lf.capture_content,
-            sample_rate=lf.sample_rate,
-            max_content_chars=lf.max_content_chars,
-            queue_size=lf.queue_size,
-            export_timeout_s=lf.export_timeout_s,
-            flush_timeout_s=lf.flush_timeout_s,
+        _log_once(
+            "warning",
+            "langfuse_env_ignored",
+            host,
+            identity=tuple(ignored),
+            variables=ignored,
+            note="observability.langfuse.host is the only host used",
         )
+    if announce:
+        settings = {
+            "capture_content": lf.capture_content,
+            "sample_rate": lf.sample_rate,
+            "max_content_chars": lf.max_content_chars,
+            "queue_size": lf.queue_size,
+            "export_timeout_s": lf.export_timeout_s,
+            "flush_timeout_s": lf.flush_timeout_s,
+        }
+        _log_once("info", "observability_langfuse_enabled", host, identity=tuple(settings.values()), **settings)
     return host
 
 
