@@ -13,6 +13,7 @@ from agentic_rag.graph.nodes.dispatcher import content_text
 from agentic_rag.graph.planning import build_citations, render_sources, strip_invalid_markers
 from agentic_rag.graph.prompts import SYSTEM_PROMPTS, USER_SYNTH
 from agentic_rag.graph.state import RagState
+from agentic_rag.observability import current_telemetry
 from agentic_rag.runtime import RunContext, guarded_call, run_with_policy
 
 
@@ -20,7 +21,7 @@ def make_synthesizer(deps: GraphDeps):
     cfg = deps.cfg
     abstain = cfg.synthesizer.abstain_message
 
-    async def synthesizer(state: RagState, runtime: Runtime[RunContext]) -> dict[str, Any]:
+    async def answer_from_context(state: RagState, runtime: Runtime[RunContext]) -> dict[str, Any]:
         ctx = runtime.context
         context = state.get("context", [])
         degraded = bool(state.get("degraded"))
@@ -46,6 +47,8 @@ def make_synthesizer(deps: GraphDeps):
                 lambda: model.ainvoke(messages),
                 timeout_s=timeout,
                 est_tokens=sum(len(str(m.content)) for m in messages) // 4,
+                describe_input=lambda: [str(m.content) for m in messages],
+                **deps.identity("synthesizer"),
             )
 
         outcome = await run_with_policy(
@@ -67,5 +70,17 @@ def make_synthesizer(deps: GraphDeps):
             answer = abstain if cfg.synthesizer.on_insufficient == "abstain" or not cleaned else cleaned
             return {**base, "answer": answer, "citations": [], "status": "insufficient_evidence", "degraded": True}
         return {**base, "answer": cleaned, "citations": citations, "status": "answered", "degraded": degraded}
+
+    async def synthesizer(state: RagState, runtime: Runtime[RunContext]) -> dict[str, Any]:
+        with current_telemetry().span("synthesizer") as span:
+            out = await answer_from_context(state, runtime)
+            span.set(
+                status=out["status"],
+                answer_mode=out["answer_mode"],
+                degraded=out["degraded"],
+                citations=len(out["citations"]),
+                context_chunks=len(state.get("context", [])),
+            )
+            return out
 
     return synthesizer

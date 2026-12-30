@@ -95,6 +95,16 @@ def restore_environ() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
+def reset_one_time_warnings() -> Iterator[None]:
+    """Warnings that are logged once per process (privacy guard) must be logged again in every test."""
+    from agentic_rag.config.privacy import reset_announcements
+
+    reset_announcements()
+    yield
+    reset_announcements()
+
+
+@pytest.fixture(autouse=True)
 def reset_structlog() -> Iterator[None]:
     """Tests that configure logging must not leak a closed stream into later tests."""
     yield

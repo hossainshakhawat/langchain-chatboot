@@ -18,19 +18,25 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
       - name: Sync locked dependencies
-        run: uv sync --frozen --python ${{ matrix.python-version }} --extra api --extra ollama --extra openai-compatible
+        run: uv sync --frozen --python ${{ matrix.python-version }} --extra api --extra ollama --extra openai-compatible --extra observability
       - name: Lint
         run: uv run --frozen ruff check src tests
       - name: Types
         run: uv run --frozen mypy
       - name: Tests (offline tier; the autouse fixture blocks non-loopback sockets)
         run: uv run --frozen pytest -m "not live" --cov=agentic_rag --cov-report=term-missing --cov-fail-under=85
+      - name: Base install (without the observability extra) has no Langfuse code
+        # The extra is optional and off by default: re-sync without it, then prove the SDK is absent and that
+        # importing the application and a monitoring-off config never import it (STATUS, AD6).
+        run: |
+          uv sync --frozen --python ${{ matrix.python-version }} --extra api --extra ollama --extra openai-compatible
+          BASE_INSTALL_CHECK=1 uv run --frozen pytest tests/unit/test_observability_base_install.py -q -p no:cacheprovider
       - name: Dependency audit (runtime lockfile only)
         # Audits what ships: the locked runtime closure, without the project (the index does not know it) and
         # without the dev group (reportlab pulls pillow, which only the tests use). Each waiver below is one
         # reviewed advisory with a reason; remove it when a fixed release exists (docs/STATUS.md, Known limitations).
         run: |
-          uv export --frozen --no-dev --no-emit-project --no-hashes --extra api --extra ollama --extra openai-compatible -o /tmp/runtime-requirements.txt
+          uv export --frozen --no-dev --no-emit-project --no-hashes --extra api --extra ollama --extra openai-compatible --extra observability -o /tmp/runtime-requirements.txt
           WAIVERS=(
             --ignore-vuln PYSEC-2026-311   # chromadb: Chroma SERVER advisory; we use only the embedded PersistentClient, no server
             --ignore-vuln PYSEC-2026-3813  # chromadb: Chroma SERVER advisory (HTTP API/auth); never started or contacted here

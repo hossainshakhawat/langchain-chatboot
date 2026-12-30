@@ -156,6 +156,12 @@ def ingest(
 
     def _ingest_locked(cfg: AppConfig) -> int:
         rag = RagApp.build(cfg, allow_mismatch=reset)
+        try:
+            return _ingest_with(rag)
+        finally:
+            rag.close()  # flush the monitoring spans (bounded); never raises
+
+    def _ingest_with(rag: RagApp) -> int:
         sources = build_sources(
             paths or [],
             hf=hf,
@@ -215,9 +221,12 @@ def query(
         cfg = startup(settings, check_lock=True)
         filters = parse_filters(filter_)
         rag = RagApp.build(cfg)
-        return asyncio.run(
-            rag.query(question, max_agents=max_agents, top_k=top_k, filters=filters, include_trace=trace)
-        )
+        try:
+            return asyncio.run(
+                rag.query(question, max_agents=max_agents, top_k=top_k, filters=filters, include_trace=trace)
+            )
+        finally:
+            rag.close()  # flush the monitoring spans (bounded); never raises
 
     result = guarded(ctx, run)
     if settings.json_mode:

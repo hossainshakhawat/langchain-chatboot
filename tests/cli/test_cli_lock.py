@@ -33,6 +33,9 @@ def test_ingest_holds_the_exclusive_lock_for_its_whole_run_and_releases_it_on_ev
     mode: dict[str, str | None] = {"fail": None}
 
     class StubApp:
+        def close(self) -> None:
+            return None
+
         async def ingest(self, *args: object, **kwargs: object) -> IngestReport:
             for name, attempt in (
                 ("check", lambda: check_not_locked(data_dir)),  # what `rag query` does

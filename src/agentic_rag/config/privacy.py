@@ -74,14 +74,24 @@ def validate_allowed_hosts(privacy: PrivacyConfig) -> None:
             )
 
 
-def _check_url(url: str, privacy: PrivacyConfig, field: str | None) -> str:
+def _check_url(
+    url: str,
+    privacy: PrivacyConfig,
+    field: str | None,
+    *,
+    kind: str = "endpoint",
+    label: str = "Model endpoint",
+    shape_only: bool = False,
+) -> str:
+    """Validate and normalise a URL. ``shape_only`` skips the loopback rule (the remote escape hatch)."""
+
     def bad(reason: str) -> RagError:
         details: dict[str, object] = {"reason": reason}
         if field:
             details["field"] = field
         return _violation(
-            "endpoint",
-            f"Model endpoint rejected ({reason}). Only loopback hosts are accepted.",
+            kind,
+            f"{label} rejected ({reason}). Only loopback hosts are accepted.",
             **details,
         )
 
@@ -103,6 +113,8 @@ def _check_url(url: str, privacy: PrivacyConfig, field: str | None) -> str:
         raise bad("no host")
     if port is not None and not 1 <= port <= 65535:
         raise bad("port out of range")
+    if shape_only:
+        return f"{parts.scheme}://{parts.netloc}{parts.path}".rstrip("/")
 
     if host == "localhost":
         out_host = "127.0.0.1"
@@ -177,6 +189,126 @@ def tracing_enabled_value(value: str | None) -> bool:
     return value is not None and value.strip().lower() not in ("", "false", "0")
 
 
+LANGFUSE_ENV_HOSTS = ("LANGFUSE_HOST", "LANGFUSE_BASE_URL")
+_KEY_FORMAT = re.compile(r"^[A-Za-z0-9_-]{8,200}$")
+
+
+_ANNOUNCED: set[tuple[Any, ...]] = set()
+
+
+def reset_announcements() -> None:
+    """Forget which one-time messages were logged (the test suite calls this between tests)."""
+    _ANNOUNCED.clear()
+
+
+def _log_once(level: str, event: str, host: str, *, identity: object = None, **fields: object) -> None:
+    """The config is validated more than once per start (loader, application build): log once per process.
+
+    The same event for a different host, or with a different ``identity`` (the settings it reports), is a different
+    fact and is logged again.
+    """
+    key = (event, host, identity)
+    if key not in _ANNOUNCED:
+        _ANNOUNCED.add(key)
+        getattr(log, level)(event, host=host, **fields)
+
+
+def _warn_once(event: str, host: str, **fields: object) -> None:
+    _log_once("warning", event, host, **fields)
+
+
+def _require_loopback_for_content(host: str, field: str) -> None:
+    """``capture_content: true`` exports question and document text: loopback only, whatever else is allowed.
+
+    A listed private IP is another machine, and ``allow_remote_providers`` only widens the METADATA rule.
+    """
+    name = (urlsplit(host).hostname or "").strip("[]")
+    try:
+        loopback = ipaddress.ip_address(name).is_loopback
+    except ValueError:
+        loopback = False
+    if not loopback:
+        raise _violation(
+            "observability",
+            f"capture_content: true sends questions and document text, so the Langfuse host must be loopback "
+            f"(127.0.0.0/8 or ::1); {name or host!r} is not. Use capture_content: false, "
+            "or run Langfuse on this machine.",
+            field=f"{field}.capture_content",
+            host=host,
+        )
+
+
+def check_observability(cfg: AppConfig, env: Mapping[str, str] | None = None, *, announce: bool = True) -> str | None:
+    """Validate ``observability.langfuse`` and return the normalised host (None when it is off).
+
+    The host goes through the same loopback / exact-private-IP rule as model endpoints; a remote host needs the
+    explicit ``privacy.allow_remote_providers`` hatch and is logged. Keys are read from the named environment
+    variables for a FORMAT check only and are never echoed, logged or stored.
+    """
+    lf = cfg.observability.langfuse
+    if not lf.enabled:
+        return None
+    field = "observability.langfuse"
+    if not lf.host or not lf.host.strip():
+        raise RagError(
+            "CONFIG_INVALID",
+            "observability.langfuse.host is required when Langfuse is enabled.",
+            {"field": f"{field}.host"},
+        )
+    privacy = cfg.privacy
+    options: dict[str, Any] = {"kind": "observability", "label": "Langfuse host"}
+    try:
+        host = _check_url(lf.host, privacy, f"{field}.host", **options)
+    except RagError:
+        if not privacy.allow_remote_providers:
+            raise
+        host = _check_url(lf.host, privacy, f"{field}.host", shape_only=True, **options)  # still a well-formed URL
+        _warn_once(
+            "remote_observability_enabled",
+            host,
+            note="unsupported escape hatch; span METADATA leaves this machine (counts, latencies, model names, error "
+            "codes); question, prompt, answer and document text still never do: capture_content needs a loopback host",
+        )
+    if lf.capture_content:
+        _require_loopback_for_content(host, field)
+        if announce:
+            _warn_once(
+                "langfuse_content_capture_enabled",
+                host,
+                note="capture_content is true: questions, prompts, model answers and document text are sent to the "
+                "Langfuse server on this machine and stored there; apply the same care as to the documents",
+            )
+    environ = os.environ if env is None else env
+    for name_field, env_name in (("public_key_env", lf.public_key_env), ("secret_key_env", lf.secret_key_env)):
+        if not _KEY_FORMAT.match(environ.get(env_name, "")):
+            raise RagError(
+                "CONFIG_INVALID",
+                f"{env_name} must hold a Langfuse key (8-200 characters of A-Z a-z 0-9 _ -); it is unset or malformed.",
+                {"field": f"{field}.{name_field}", "env": env_name},
+            )
+    ignored = [v for v in LANGFUSE_ENV_HOSTS if os.environ.get(v)]
+    if ignored and announce:
+        _log_once(
+            "warning",
+            "langfuse_env_ignored",
+            host,
+            identity=tuple(ignored),
+            variables=ignored,
+            note="observability.langfuse.host is the only host used",
+        )
+    if announce:
+        settings = {
+            "capture_content": lf.capture_content,
+            "sample_rate": lf.sample_rate,
+            "max_content_chars": lf.max_content_chars,
+            "queue_size": lf.queue_size,
+            "export_timeout_s": lf.export_timeout_s,
+            "flush_timeout_s": lf.flush_timeout_s,
+        }
+        _log_once("info", "observability_langfuse_enabled", host, identity=tuple(settings.values()), **settings)
+    return host
+
+
 def enforce_privacy(cfg: AppConfig) -> None:
     """Run every guard rule over the final merged config and the environment."""
     privacy = cfg.privacy
@@ -185,10 +317,11 @@ def enforce_privacy(cfg: AppConfig) -> None:
     check_endpoint(cfg.models.embeddings, privacy, field="models.embeddings")
     for role in ("dispatcher", "synthesizer"):
         check_endpoint(role_spec(cfg, role), privacy, field=f"models.roles.{role}")
+    check_observability(cfg)
     if privacy.allow_remote_providers:
         log.warning("remote_egress_enabled", note="unsupported escape hatch; remote path untested")
     else:
-        for var in TRACING_VARS:
+        for var in TRACING_VARS:  # the four LangChain / LangSmith switches; Langfuse has its own section above
             if tracing_enabled_value(os.environ.get(var)):
                 raise _violation(
                     "tracing",
@@ -208,6 +341,8 @@ def set_telemetry_env(cfg: AppConfig) -> None:
     os.environ["DO_NOT_TRACK"] = "1"
     for var in TRACING_VARS:
         os.environ[var] = "false"
+    if cfg.observability.langfuse.enabled:
+        os.environ["LANGFUSE_MEDIA_UPLOAD_ENABLED"] = "false"  # the SDK would call its media API for data URIs
     if cfg.privacy.offline:
         os.environ["HF_HUB_OFFLINE"] = "1"
         os.environ["HF_DATASETS_OFFLINE"] = "1"

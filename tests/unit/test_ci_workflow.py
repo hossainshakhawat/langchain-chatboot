@@ -130,3 +130,31 @@ def test_audit_waivers_are_exactly_the_documented_ids_each_with_a_reason() -> No
         assert len(reason) >= 15, f"every waiver needs a reason on the same line: {line!r}"
     assert "--ignore-vuln\n" not in run and "--ignore-vuln " in run
     assert "PYSEC" not in run.replace("--ignore-vuln PYSEC", "")  # no other ids, no blanket ignore
+
+
+def test_the_test_job_installs_the_observability_extra_and_the_audit_covers_it() -> None:
+    job = load()["jobs"]["test"]
+    syncs = [s["run"] for s in job["steps"] if "uv sync" in str(s.get("run", ""))]
+    assert syncs and "--extra observability" in syncs[0], "the tests that use the SDK must run in CI"
+    assert "--extra observability" in audit_step(), "what ships with the extra is audited too"
+    assert "--cov-fail-under=85" in steps_text(job)
+
+
+def test_a_base_install_step_proves_the_sdk_is_absent_and_nothing_imports_it() -> None:
+    job = load()["jobs"]["test"]
+    names = [s.get("name", "") for s in job["steps"]]
+    (index,) = [i for i, n in enumerate(names) if "base install" in n.lower()]
+    step = job["steps"][index]
+    run = str(step["run"])
+    assert "uv sync --frozen" in run and "--extra observability" not in run, "re-sync WITHOUT the extra"
+    assert "BASE_INSTALL_CHECK=1" in run and "tests/unit/test_observability_base_install.py" in run
+    tests_index = next(i for i, s in enumerate(job["steps"]) if "--cov-fail-under=85" in str(s.get("run", "")))
+    assert index > tests_index, "it must run after the main tests, which need the extra"
+    assert not step.get("continue-on-error")
+
+
+def test_the_offline_job_never_installs_the_observability_extra() -> None:
+    job = load()["jobs"]["offline-netns"]
+    text = steps_text(job)
+    assert "observability" not in text and "langfuse" not in text.lower()
+    assert "uv sync --frozen" in text and "--offline" in text

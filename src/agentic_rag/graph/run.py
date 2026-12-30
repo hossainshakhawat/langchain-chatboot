@@ -13,6 +13,7 @@ from agentic_rag.config.schema import AppConfig
 from agentic_rag.errors import BudgetExceeded, RagError, UpstreamModelError
 from agentic_rag.graph.deps import GraphDeps
 from agentic_rag.graph.planning import extractive_answer, merge_context
+from agentic_rag.observability import current_telemetry
 from agentic_rag.observability.logging import question_fields
 from agentic_rag.runtime import Deadline, RunContext, UsageTracker
 from agentic_rag.types import AgentResult, DeadlineHit, QueryResult
@@ -64,8 +65,50 @@ async def run_query(
     include_trace: bool = False,
     tracker: UsageTracker | None = None,
 ) -> QueryResult:
-    cfg = deps.cfg
+    """Run one query as one trace: the root span reports the outcome; failures record their code and re-raise."""
     request_id = request_id or uuid.uuid4().hex[:12]
+    with current_telemetry().span("rag.query", request_id=request_id, question_chars=len(question)) as span:
+        span.content(input=question)
+        result = await _run_query(
+            graph,
+            deps,
+            question,
+            request_id=request_id,
+            filters=filters,
+            top_k=top_k,
+            max_agents=max_agents,
+            include_trace=include_trace,
+            tracker=tracker,
+        )
+        span.set(
+            status=result.status,
+            answer_mode=result.answer_mode,
+            degraded=result.degraded,
+            deadline_hit=result.deadline_hit,
+            rounds=result.rounds,
+            citations=len(result.citations),
+            answer_chars=len(result.answer),
+            input_tokens=result.usage.input_tokens,
+            output_tokens=result.usage.output_tokens,
+            llm_calls=result.usage.llm_calls,
+        )
+        span.content(output=lambda: result.answer)
+        return result
+
+
+async def _run_query(
+    graph: Any,
+    deps: GraphDeps,
+    question: str,
+    *,
+    request_id: str,
+    filters: dict[str, Any] | None,
+    top_k: int | None,
+    max_agents: int | None,
+    include_trace: bool,
+    tracker: UsageTracker | None,
+) -> QueryResult:
+    cfg = deps.cfg
     ctx = RunContext(
         request_id=request_id,
         tracker=tracker or UsageTracker(cfg.limits.max_tokens_per_request),

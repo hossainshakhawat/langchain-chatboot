@@ -17,9 +17,9 @@ def decision(n: int) -> str:
     return match.group(0)
 
 
-def test_five_decisions_exist_in_order_with_why_and_consequences() -> None:
-    assert re.findall(r"^\*\*AD(\d): ", DECISIONS, re.M) == ["1", "2", "3", "4", "5"]
-    for n in range(1, 6):
+def test_six_decisions_exist_in_order_with_why_and_consequences() -> None:
+    assert re.findall(r"^\*\*AD(\d): ", DECISIONS, re.M) == ["1", "2", "3", "4", "5", "6"]
+    for n in range(1, 7):
         text = decision(n)
         assert "*Alternatives:*" in text and "*Consequences:*" in text and len(text) > 400, n
 
@@ -45,7 +45,7 @@ def test_every_ad_reference_points_at_an_existing_decision() -> None:
     for name in ("README.md", "docs/PLAN.md", "docs/STATUS.md", "docs/PROCESS.md", "docs/TECH_STACK.md", "docs/AGENT.md"):
         text = (REPO / name).read_text(encoding="utf-8")
         for n in re.findall(r"\bAD(\d)\b", text):
-            assert 1 <= int(n) <= 5, (name, n)
+            assert 1 <= int(n) <= 6, (name, n)
         for anchor in re.findall(r"TECH_STACK\.md#(decisions[a-z-]*)", text):
             assert anchor == "decisions", (name, anchor)
 

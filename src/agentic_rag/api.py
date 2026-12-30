@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import hmac
 import json
 import os
 import re
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, TypeVar
 from urllib.parse import urlsplit
@@ -143,7 +145,15 @@ def create_app(rag: RagApp, cfg: AppConfig, *, env: Mapping[str, str] | None = N
             detail="answers (document content) are served over unencrypted HTTP to whoever holds the token",
         )
     allowed = frozenset(LOOPBACK_HOSTS | {cfg.api.host.lower().strip("[]")})
-    api = FastAPI(title="agentic-rag", docs_url=None, redoc_url=None, openapi_url=None)
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        try:
+            yield
+        finally:
+            await asyncio.to_thread(rag.close)  # flush monitoring spans, bounded; never raises
+
+    api = FastAPI(title="agentic-rag", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     api.add_middleware(HostOriginMiddleware, allowed=allowed)
     state: dict[str, int] = {"running": 0}  # asyncio is single-threaded: check-and-increment has no await between
     limit = cfg.api.max_concurrent_queries
@@ -203,8 +213,11 @@ def create_app(rag: RagApp, cfg: AppConfig, *, env: Mapping[str, str] | None = N
         return error_response(RagError("INTERNAL", "An internal error occurred."), 500)
 
     @api.get("/health")
-    async def health() -> dict[str, str]:
-        return {"status": "ok"}
+    async def health() -> dict[str, Any]:
+        body: dict[str, Any] = {"status": "ok"}
+        if rag.telemetry.enabled:  # numbers only: spans dropped, export failures, swallowed errors (never text)
+            body["observability"] = rag.telemetry.stats()
+        return body
 
     @api.post("/query")
     async def query(request: Request) -> Any:

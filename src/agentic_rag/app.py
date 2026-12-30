@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import time
+import uuid
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
@@ -21,6 +23,8 @@ from agentic_rag.ingestion.pipeline import IngestionPipeline, Progress
 from agentic_rag.ingestion.registry import LoaderRegistry, default_registry
 from agentic_rag.ingestion.security import ensure_data_dir
 from agentic_rag.llm import build_chat_models, build_embeddings
+from agentic_rag.observability import NOOP, Telemetry, use_telemetry
+from agentic_rag.observability.factory import build_telemetry
 from agentic_rag.runtime import UsageTracker
 from agentic_rag.store.base import ChunkStore
 from agentic_rag.store.chroma import ChromaChunkStore
@@ -43,11 +47,13 @@ class RagApp:
         chat_models: Mapping[str, BaseChatModel] | None,
         load_dataset_fn: Callable[..., Any] | None,
         clock: Callable[[], float] = time.monotonic,
+        telemetry: Telemetry = NOOP,
     ) -> None:
         self.cfg = cfg
         self.store = store
         self.registry = registry
         self.clock = clock
+        self.telemetry = telemetry
         self._embeddings = embeddings
         self._chat_models = dict(chat_models) if chat_models is not None else None
         self.load_dataset_fn = load_dataset_fn
@@ -63,12 +69,15 @@ class RagApp:
         store: ChunkStore | None = None,
         load_dataset_fn: Callable[..., Any] | None = None,
         allow_mismatch: bool = False,
+        telemetry: Telemetry | None = None,
     ) -> RagApp:
         enforce_privacy(cfg)  # the config is validated even when objects are injected
         set_telemetry_env(cfg)
         for warning in validate_runtime(cfg):
             log.warning("startup_check", message=warning)
         data_dir = ensure_data_dir(cfg.app.data_dir)
+        if telemetry is None:
+            telemetry = build_telemetry(cfg)  # the shared no-op unless observability.langfuse.enabled
         if store is None:
             store = ChromaChunkStore(
                 data_dir / "chroma",
@@ -83,7 +92,12 @@ class RagApp:
             embeddings=embeddings,
             chat_models=chat_models,
             load_dataset_fn=load_dataset_fn,
+            telemetry=telemetry,
         )
+
+    def close(self) -> None:
+        """Flush and stop monitoring (bounded by ``observability.langfuse.flush_timeout_s``); never raises."""
+        self.telemetry.shutdown()
 
     @property
     def embeddings(self) -> Embeddings:
@@ -115,7 +129,20 @@ class RagApp:
             self.usage,
             load_dataset_fn=self.load_dataset_fn,
         )
-        return await pipeline.ingest(sources, run_chunking=chunking, reset=reset, on_progress=on_progress)
+        # One trace per ingest run, counts only: no file names, paths, dataset ids or document text.
+        with use_telemetry(self.telemetry), self.telemetry.span("rag.ingest", request_id=uuid.uuid4().hex[:12]) as span:
+            report = await pipeline.ingest(sources, run_chunking=chunking, reset=reset, on_progress=on_progress)
+            span.set(
+                documents_seen=report.documents_seen,
+                documents_ingested=report.documents_ingested,
+                documents_skipped=report.documents_skipped,
+                chunks_upserted=report.chunks_upserted,
+                chunks_deleted=report.chunks_deleted,
+                failures=len(report.failures),
+                reset=reset,
+                **{f"failures_{code}": n for code, n in Counter(f.error.code for f in report.failures).items()},
+            )
+            return report
 
     @staticmethod
     def _root_source(root: Any) -> Source:
@@ -167,12 +194,13 @@ class RagApp:
             chat_models=chat_models,
             clock=self.clock,
         )
-        return await run_query(
-            build_graph(deps),
-            deps,
-            question,
-            filters=dict(filters) if filters else None,
-            top_k=top_k,
-            max_agents=max_agents,
-            include_trace=include_trace,
-        )
+        with use_telemetry(self.telemetry):
+            return await run_query(
+                build_graph(deps),
+                deps,
+                question,
+                filters=dict(filters) if filters else None,
+                top_k=top_k,
+                max_agents=max_agents,
+                include_trace=include_trace,
+            )
