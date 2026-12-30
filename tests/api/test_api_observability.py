@@ -55,7 +55,7 @@ async def test_health_exposes_the_counters_when_monitoring_is_on_and_they_hold_n
         body = (await c.get("/health", headers=GOOD)).json()
     assert body["status"] == "ok"
     stats = body["observability"]
-    assert stats["enabled"] is True and stats["spans_started"] >= 5 and stats["spans_dropped"] == 0
+    assert stats["enabled"] is True and stats["capture_content"] is False and stats["spans_started"] >= 5 and stats["spans_dropped"] == 0
     assert {"export_failures", "errors", "redacted_fields", "flush_timeouts", "pending"} <= set(stats)
     assert all(isinstance(v, bool | int) for v in stats.values())
     assert CANARY not in str(body)

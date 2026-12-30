@@ -74,6 +74,22 @@ def test_the_process_doc_lists_observability_tests_and_every_name_exists() -> No
     assert not missing, missing
 
 
+def test_the_recipe_names_the_server_side_requirements_and_nothing_is_called_unread() -> None:
+    body = flat(section(README, "## Observability"))
+    for needle in (
+        "TELEMETRY_ENABLED=false", "AUTH_DISABLE_SIGNUP=true", "eu.posthog.com", "https://langfuse.com/api/latest-releases",
+        "docker.langfuse.com", "default-deny egress rule", "cannot see or control what the Langfuse **server** sends",
+        "https://langfuse.com/self-hosting/security/telemetry", "OLLAMA_NO_CLOUD=1",
+    ):  # fmt: skip
+        assert needle in body, needle
+    ad6 = TECH.split("**AD6:", 1)[1].split("## References", 1)[0]
+    for needle in ("TELEMETRY_ENABLED=false", "AUTH_DISABLE_SIGNUP=true", "default-deny egress rule", "eu.posthog.com"):
+        assert needle in ad6, needle
+    for name, text in (("README", README), ("TECH_STACK", TECH), ("STATUS", STATUS)):
+        assert "unread" not in text.lower(), f"{name} still says the server page was unread"
+    assert "startup with exit code 2" in body and "an unreachable or failing server never does" in body
+
+
 def test_no_doc_uses_the_word_stacked_for_this_feature() -> None:
     for name, text in (("README", README), ("TECH_STACK", TECH), ("STATUS", STATUS), ("PROCESS", PROCESS)):
         assert "stacked" not in text.lower(), name

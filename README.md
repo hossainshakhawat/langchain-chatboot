@@ -156,10 +156,10 @@ no OpenTelemetry exit hook is left to join the exporter thread. Measured with th
 server and a refused port, with `export_timeout_s: 30` and `flush_timeout_s: 2`: the command takes about 2.3 s
 longer than with monitoring off (it took 18 to 33 s longer before this was fixed). Worst case: **the time without
 monitoring + `flush_timeout_s` + about 0.2 s**, whatever `export_timeout_s` and `queue_size` are. A slow but
-working server can still make that wait use the whole `flush_timeout_s`. `rag serve` stops within the same bound
-after SIGTERM. The counters (`spans_dropped`,
-`export_failures`, `errors`, `redacted_fields`, `flush_timeouts`, `pending`, ...) are in `GET /health` under
-`observability` when monitoring is on (numbers only) and in the `observability_summary` log line at shutdown. Startup
+working server can still make that wait use the whole `flush_timeout_s`. The counters (`spans_dropped`,
+`export_failures`, `errors`, `redacted_fields`, `flush_timeouts`, `pending`, ...) and the flags `enabled` and
+`capture_content` are in `GET /health` under `observability` **only when monitoring is on** (with monitoring off the
+key is absent, so `/health` does not reveal the setting; numbers and flags only) and in the `observability_summary` log line at shutdown. Startup
 fails only for **config** errors: a host the guard rejects, a missing or malformed key variable, a bad value, or the
 SDK not installed. An unreachable server is not a startup error.
 
@@ -172,12 +172,19 @@ git clone https://github.com/langfuse/langfuse.git && cd langfuse
 # create .env with random secrets: use the script on https://langfuse.com/self-hosting/deployment/docker-compose
 # edit docker-compose.yml so the web port is published on loopback only:  "127.0.0.1:3000:3000"
 # (the default mapping "3000:3000" publishes it on every interface; the same for MinIO "9090:9000")
+# REQUIRED for this project (see "Deployment requirements" below), on langfuse-web AND langfuse-worker:
+#   TELEMETRY_ENABLED=false
+# and, on langfuse-web, after you have created your own user (the next step):
+#   AUTH_DISABLE_SIGNUP=true
 docker compose up -d
 curl -sf http://127.0.0.1:3000/api/public/health      # {"status":"OK",...} after 2 to 3 minutes
 ```
 
 Open `http://127.0.0.1:3000`, sign up, create an organization and a project, and copy the project's API keys. Or
-pre-create them with the `LANGFUSE_INIT_*` variables (headless initialization, see the docs). Put the **keys in
+pre-create them with the `LANGFUSE_INIT_*` variables (headless initialization, see the docs). **Then set
+`AUTH_DISABLE_SIGNUP=true` and restart:** the Langfuse docs describe it as "Set to `true` to disable sign up for new
+users. Only existing users can sign in." Until then anyone who can reach the port can create an account. (The docs
+do not say whether headless initialization works with sign-up already disabled, so create the user first.) Put the **keys in
 environment variables, never in a file**:
 
 ```bash
@@ -191,9 +198,41 @@ observability:
   langfuse: {enabled: true, host: "http://127.0.0.1:3000", capture_content: false, sample_rate: 1.0}
 ```
 
-`rag config validate` checks the host and the key formats (it does not contact the server). The Langfuse **server** is
-a separate program with its own outbound behaviour and its own containers: this repository does not control or verify
-what it sends. Treat it like the model server: bind it to loopback and apply the same default-deny outbound rule.
+`rag config validate` checks the host and the key formats (it does not contact the server). Configuration errors stop
+startup with exit code 2 (`CONFIG_INVALID`: a missing host, a missing or malformed key variable, the SDK not
+installed); an unreachable or failing server never does.
+
+**Deployment requirements for the Langfuse server.** The application's privacy guard checks the *client* side only:
+it cannot see or control what the Langfuse **server** sends. The server is a separate program (several containers)
+and its own egress is a deployment requirement, like `OLLAMA_NO_CLOUD=1` for Ollama. What the Langfuse documentation
+says (page "Telemetry (self-hosted)", https://langfuse.com/self-hosting/security/telemetry, read 2026-12-30):
+
+- "Langfuse self-hosted sends a small amount of deployment telemetry to Langfuse." The Web container sends it "via
+  PostHog Cloud at `eu.posthog.com`", at most every 12 hours. It lists aggregated values (version, `eeLicenseKey`
+  if set, the ClickHouse version, "Up to 30 email domains from the local `users` table with user counts", counts of
+  projects, traces, observations, scores and others) and says Langfuse "does not send raw traces, prompts,
+  observations, scores, or dataset contents". That statement is the vendor's; this repository has not checked it.
+  Off with `TELEMETRY_ENABLED=false` "on all Langfuse application containers" (Langfuse OSS).
+- Update check: when a signed-in user loads the UI, the Web container requests
+  `https://langfuse.com/api/latest-releases` with the running version. The docs' way to turn it off is "Block
+  outbound traffic from the Web container to `langfuse.com`" (no setting is named).
+- Halo (the in-app agent) makes the Worker connect to `https://langfuse.com/api/mcp`, "only when
+  `LANGFUSE_IN_APP_AGENT_ENABLED=true`"; keep it unset (the default is off).
+- Browsers of the people who open the UI request `img.shields.io`, `static.langfuse.com` and, after sign-up, `langfuse.com`
+  (`LANGFUSE_DISABLE_SIGNUP_ONBOARDING=true` skips the newsletter step). These are made by the browser, not by the containers.
+- Image pulls: the compose file references `docker.langfuse.com/langfuse/langfuse` and `.../langfuse-worker`;
+  "the endpoint is contacted only when you fetch an image" and serves the images from Docker Hub. Pulling "directly
+  from Docker Hub" is possible by replacing the image names with `langfuse/...`.
+- "Langfuse does not require internet access and runs in air-gapped or restricted-egress environments ... Langfuse
+  keeps running when any of these hosts is unreachable; only the related feature is skipped." The list excludes
+  "infrastructure you configure yourself" (Postgres, ClickHouse, Redis, blob storage, LLM connections, SSO, SMTP, webhooks).
+
+So: set `TELEMETRY_ENABLED=false`, leave Halo off, pull the images once (or mirror them), then give the Langfuse
+containers a **default-deny egress rule** that you test (the mechanism is yours: an internal Docker network or a
+firewall rule on the container bridge; note the Langfuse docs warn that "Host firewalls such as ufw don't filter
+ports that Docker publishes", which is about inbound ports and shows that Docker bypasses simple host rules).
+This is not enforced or tested by this repository.
+
 `LANGFUSE_HOST`, `LANGFUSE_BASE_URL`, `OTEL_EXPORTER_*` and proxy variables in the environment are ignored by this
 integration (a warning is logged); only `observability.langfuse.host` is used. `LANGFUSE_TRACING_ENABLED`,
 `LANGFUSE_DEBUG`, `OTEL_SDK_DISABLED` and `OTEL_TRACES_SAMPLER` cannot switch the export off or turn on verbose SDK
