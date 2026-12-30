@@ -158,8 +158,10 @@ command that is still waiting for the server when it finishes (`rag query`, `rag
 `flush_timeout_s` (+ about 0.1 s) and then abandons the rest: every later export fails at once and is counted, and
 no OpenTelemetry exit hook is left to join the exporter thread. Measured with the QA harness against a hanging
 server and a refused port, with `export_timeout_s: 30` and `flush_timeout_s: 2`: the command takes about 2.3 s
-longer than with monitoring off (it took 18 to 33 s longer before this was fixed). Worst case: **the time without
-monitoring + `flush_timeout_s` + about 0.2 s**, whatever `export_timeout_s` and `queue_size` are. **A slow but working
+longer than with monitoring off (it took 18 to 33 s longer before this was fixed). Typically: **the time without
+monitoring + `flush_timeout_s` + about 0.2 s**, whatever `export_timeout_s` and `queue_size` are. This is the usual
+time, not a guarantee: in QA's timing runs against a refused port, 3 of 43 exits took up to 1.7 s longer than this
+(none in 30 further runs), and the cause is not known. **A slow but working
 server costs spans at exit:** a command that ends while spans are still queued waits at most `flush_timeout_s`, and
 whatever has not been sent by then is abandoned and lost (with a server that takes 0.5 s per request, QA saw 256 of
 1500 spans exported at `flush_timeout_s: 2`). Those spans are counted in `spans_dropped` in the `observability_summary`
