@@ -1,0 +1,80 @@
+# Example configuration. It deliberately has NO working default provider: copy it to
+# config/config.yaml and fill in the REQUIRED lines. Startup fails with CONFIG_PROVIDER_NOT_SET until you do.
+# Secrets never go in this file: name an environment variable (api_key_env, token_env, password_env).
+version: 1
+app: {data_dir: ./.rag_data, log_level: INFO, log_format: json, log_document_text: false}   # data_dir must not overlap allowed_roots or a named ingest path
+privacy:
+  allow_remote_providers: false    # only loopback endpoints and in-process models are accepted; tracing is rejected
+  allowed_hosts: []                # exact private-network IP literals of a model box you own, e.g. ["192.168.1.20"]
+  offline: false                   # true sets HF_HUB_OFFLINE=1 and HF_DATASETS_OFFLINE=1 (models and datasets must already be cached; breaks first-time Hugging Face ingestion)
+models:
+  chat:
+    # provider: ollama             # REQUIRED: ollama | openai_compatible (a server on this machine, base_url required)
+    # model: "<chat-model-tag>"    # REQUIRED: a model already pulled or loaded on the local server
+    # base_url: "http://127.0.0.1:11434"   # ollama: this loopback URL if omitted; never read from the environment
+    # api_key_env: null            # NAME of an env var holding a placeholder key some local servers demand
+    temperature: 0.0
+    timeout_s: 120
+    max_retries: 0                 # pinned to 0 (also per role): retries are ours (run_with_policy), not the client's
+  embeddings:
+    # provider: ollama             # REQUIRED: ollama | openai_compatible | huggingface_local (in-process sentence-transformers)
+    # model: "<embedding-model>"   # REQUIRED; huggingface_local also accepts a local directory path
+    # base_url: "http://127.0.0.1:11434"   # unused by huggingface_local
+    # api_key_env: null
+    timeout_s: 30                  # must be <= agents.agent_timeout_s
+    max_retries: 0
+  roles:
+    dispatcher: {max_tokens: 300, timeout_s: 60}
+    synthesizer: {max_tokens: 800, temperature: 0.1, timeout_s: 120}
+dispatcher: {strategy: llm, max_subquestions: 4}   # llm | passthrough (one task, no LLM call; safest for weak models)
+agents:
+  max_concurrent_agents: 4         # N per query, 1..16
+  agent_timeout_s: 30              # per STEP (embed call, search)
+  agent_max_attempts: 2            # including the first
+  retry_initial_backoff_s: 0.5
+  retry_max_backoff_s: 8.0
+  retry_jitter: true
+retrieval: {top_k: 5, filter: {}, filterable_keys: ["source_kind", "loader", "doc_id"], max_context_chunks: 12, max_context_tokens: 6000}
+loop: {max_rewrite_rounds: 0}      # M1 accepts only 0
+synthesizer:
+  require_citations: true
+  on_insufficient: hedge           # hedge | abstain
+  abstain_message: "I could not find enough information in the indexed documents to answer this."
+vector_store: {provider: chroma, collection: default}
+chunking:
+  strategy: recursive
+  chunk_size: 1000                 # characters
+  chunk_overlap: 200
+  separators: null
+  add_start_index: true
+  min_chunk_chars: 50
+ingest:
+  allowed_roots: ["./data/inbox"]  # for path sources NOT named on the command line, and every HTTP /ingest path
+  follow_symlinks: false
+  recursive: true
+  include_globs: ["**/*"]
+  exclude_globs: ["**/.*", "**/~$*"]
+  max_file_bytes: 52428800
+  max_files_per_run: 5000
+  max_total_bytes_per_run: 2147483648
+  max_text_chars_per_document: 5000000
+  max_chunks_per_document: 10000
+  max_embedding_chars_per_run: 200000000
+  continue_on_error: true
+  unknown_format_policy: fail
+  plugins: []
+  loader_timeout_s: 120
+  embed_batch_size: 32
+  embed_concurrency: 1
+  loaders:
+    text: {encodings: ["utf-8-sig", "utf-16"]}
+    pdf: {max_pages: 2000, password_env: null}
+    huggingface: {split: train, config_name: null, revision: null, text_fields: ["text"], id_field: null, metadata_fields: [], max_rows: 100000, skip_rows: 0, streaming: true}
+limits:
+  max_question_chars: 2000
+  request_timeout_s: 420           # HARD deadline: extractive fallback if any evidence was collected
+  soft_deadline_s: 240             # SOFT deadline: stop starting work, synthesize from what is collected
+  extractive_fallback: true
+  extractive_max_chunks: 5
+  max_tokens_per_request: 60000
+api: {host: 127.0.0.1, port: 8080, token_env: null, max_concurrent_queries: 1}

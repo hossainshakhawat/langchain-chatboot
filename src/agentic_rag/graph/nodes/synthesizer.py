@@ -1,0 +1,71 @@
+"""Synthesizer: answer from numbered sources only; validate citations in code."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from langchain_core.messages import HumanMessage, SystemMessage
+from langgraph.runtime import Runtime
+
+from agentic_rag.errors import RagError, UpstreamModelError
+from agentic_rag.graph.deps import GraphDeps
+from agentic_rag.graph.nodes.dispatcher import content_text
+from agentic_rag.graph.planning import build_citations, render_sources, strip_invalid_markers
+from agentic_rag.graph.prompts import SYSTEM_PROMPTS, USER_SYNTH
+from agentic_rag.graph.state import RagState
+from agentic_rag.runtime import RunContext, guarded_call, run_with_policy
+
+
+def make_synthesizer(deps: GraphDeps):
+    cfg = deps.cfg
+    abstain = cfg.synthesizer.abstain_message
+
+    async def synthesizer(state: RagState, runtime: Runtime[RunContext]) -> dict[str, Any]:
+        ctx = runtime.context
+        context = state.get("context", [])
+        degraded = bool(state.get("degraded"))
+        base: dict[str, Any] = {"answer_mode": "llm", "rounds": 0, "evidence_sufficient": None}
+        if not context:  # an empty context always abstains, with no model call
+            return {**base, "answer": abstain, "citations": [], "status": "insufficient_evidence", "degraded": degraded}
+
+        messages = [
+            SystemMessage(SYSTEM_PROMPTS["synthesizer"]),
+            HumanMessage(USER_SYNTH.format(sources=render_sources(context), question=state["question"])),
+        ]
+        role_timeout = cfg.models.roles.synthesizer.timeout_s
+        remaining = ctx.deadline.hard_remaining()
+        # Leave a second before the hard deadline; with less than a second left the outer deadline decides.
+        timeout = role_timeout if remaining <= 1 else min(role_timeout, remaining - 1)
+        model = deps.chat_models["synthesizer"]
+
+        async def attempt() -> Any:
+            return await guarded_call(
+                ctx.tracker,
+                ctx.gates,
+                "synthesizer",
+                lambda: model.ainvoke(messages),
+                timeout_s=timeout,
+                est_tokens=sum(len(str(m.content)) for m in messages) // 4,
+            )
+
+        outcome = await run_with_policy(
+            attempt,
+            max_attempts=cfg.agents.agent_max_attempts,
+            initial_backoff_s=cfg.agents.retry_initial_backoff_s,
+            max_backoff_s=cfg.agents.retry_max_backoff_s,
+            jitter=cfg.agents.retry_jitter,
+        )
+        if outcome.status != "ok":
+            error = outcome.error
+            if error is None or error.code == "INTERNAL":
+                raise RagError("INTERNAL", "The synthesizer failed unexpectedly.")
+            raise UpstreamModelError(details=error.details)
+        text = content_text(outcome.value.content).strip()  # type: ignore[union-attr]
+        cleaned, used = strip_invalid_markers(text, valid=len(context))
+        citations = build_citations(context, used)
+        if (not used and cfg.synthesizer.require_citations) or not cleaned:
+            answer = abstain if cfg.synthesizer.on_insufficient == "abstain" or not cleaned else cleaned
+            return {**base, "answer": answer, "citations": [], "status": "insufficient_evidence", "degraded": True}
+        return {**base, "answer": cleaned, "citations": citations, "status": "answered", "degraded": degraded}
+
+    return synthesizer

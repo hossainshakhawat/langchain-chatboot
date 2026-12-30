@@ -9,9 +9,9 @@
 | | |
 |---|---|
 | Version | v9: round-4 review fixes applied to the five-file set ([Appendix B](PROCESS.md#appendix-b-review-history), PR-16); v8 was the five-file split (PR-15) |
+| Repository | `github.com/hossainshakhawat/langchain-chatboot`: the design documents plus the Milestone 1 implementation (PR #2) |
 | Date | 2026-12-29 |
-| Repository | `github.com/hossainshakhawat/langchain-chatboot`: only its initial `README.md`; this PR holds documents only |
-| Code built | **none** |
+| Code built | Milestone 1 (M1.0 to M1.13), see [Milestone progress](#milestone-progress) |
 
 ## Decisions
 
@@ -22,7 +22,7 @@ All four were **answered by the repo owner on 2026-12-29**. Where the owner's wo
 | D1 | Default chat and embedding provider | **None.** There must be no default provider; if it is not set the system must fail at startup with a clear error | `models.chat` and `models.embeddings` `provider` and `model` are required, error `CONFIG_PROVIDER_NOT_SET` lists the local options, the example config has only commented placeholders, no hosted-provider default remains | [Config mechanics](TECH_STACK.md#config-mechanics), [Startup validation](TECH_STACK.md#startup-validation), M1.1, PR-11 |
 | D2 | Scanned PDFs / OCR | **Not needed** | Non-goal; image-only PDFs fail with `NO_TEXT_LAYER` and the page count | [Goals](PLAN.md#goals), [Loaders](TECH_STACK.md#loaders), M1.4, PR-12 |
 | D3 | HTTP API | **"Just a plain API, no over-engineering"** | M1 wrapper with `GET /health`, `POST /query`, `POST /ingest` (server-side paths under `allowed_roots` only, no upload, no HF over HTTP), loopback bind, optional single static bearer token, the same error shape; no pagination, CRUD, streaming, multi-user auth or rate limiting | [CLI and HTTP contract](TECH_STACK.md#cli-and-http-contract), M1.12, PR-13 |
-| D4 | Send document text to outside providers? | **No.** Nothing may leave the machine; LLM and embeddings must be local (e.g. Ollama or another local server, local sentence-transformers) | Local-only providers, privacy guard on by default, remote tracing and telemetry off and rejected, no cost accounting; Hub or registry downloads bring data in but send no document text out. **Guarantee, precisely:** this application never sends text to a non-loopback endpoint; a local model server that forwards by itself (cloud models, gateways) is outside the guard and is covered by deployment requirements (`OLLAMA_NO_CLOUD=1`, an OS egress rule) | [Security and threat model](PROCESS.md#security-stride), ADR-005, PR-14 |
+| D4 | Send document text to outside providers? | **No.** Nothing may leave the machine; LLM and embeddings must be local (e.g. Ollama or another local server, local sentence-transformers) | Local-only providers, privacy guard on by default, remote tracing and telemetry off and rejected, no cost accounting; Hub or registry downloads bring data in but send no document text out. **Guarantee, precisely:** this application never sends text to a non-loopback endpoint; a local model server that forwards by itself (cloud models, gateways) is outside the guard and is covered by deployment requirements (`OLLAMA_NO_CLOUD=1`, an OS egress rule) | [Security and threat model](PROCESS.md#security-stride), AD5, PR-14 |
 
 ## Assumptions awaiting confirmation
 
@@ -57,6 +57,7 @@ Expected corpus size and largest file (sets the `ingest.*` limits and the M2.3 t
 ## Verified and unverified
 
 - **Verified by running** (2026-12-29, Python 3.11.18, 3.12.16, 3.13.5): S1a to S1e, S2 to S2c, S3, S4 to S6. Both Mermaid blocks parse (`mermaid.parse` under jsdom); not viewed rendered.
+- **Re-checked at implementation (M1.0 gate, langgraph 1.3.6; Python 3.12.16 and, by the architect review, 3.11):** S1a and S1c reproduce (cap 2 → peak 2; a raising `Send` branch fails the whole `ainvoke`). **S1b did not reproduce** (not reproduced on 1.3.6, 3.11 and 3.12): with N=1 and four 0.3 s tasks, `TimeoutPolicy(run_timeout=0.5)` finished in about 1.2 s with no `NodeTimeoutError`, so queue wait did not count against the node timeout on these versions; a node that really runs longer than the policy still raises. The earlier S1b row was therefore wrong or version-dependent. The decision of no node-level timeout is unchanged: it rests on S1c (a node timeout error would fail the whole query and discard crash isolation), and the code bounds each step with `asyncio.timeout` instead. `tests/contract/test_library_recheck.py` asserts only what the design relies on; the amendment is recorded in [TECH_STACK](TECH_STACK.md#decisions) (AD1).
 - **Verified by the round-4 reviewer** (Python 3.14 only): client env-var and redirect behaviour, proxy handling, `OPENAI_PROXY`, `HF_DATASETS_OFFLINE`, the Chroma switches, the four tracing variables, the URL rules. Detail in the [ledger](TECH_STACK.md#ledger).
 - **Read in docs, not run:** ChatOllama features; HF offline and telemetry variables; Ollama cloud models and `OLLAMA_NO_CLOUD`.
 - **Unverified (verify at implementation):** all local-model calls (S7); the exact client arguments for `trust_env` and `follow_redirects`; whether Chroma 1.5.9 or `hf_xet` send telemetry by default (not observable in the reviewer's 4 s probe; the M1.13 probe is meant to answer it); tiktoken and `TIKTOKEN_CACHE_DIR`; FastAPI and uvicorn behaviour including Host handling and the disabled docs URLs; the Ollama cloud-tag naming rule; the A9 latency numbers (guesses for an 8B-class model on one GPU); Windows and macOS. Table and ledger: [TECH_STACK](TECH_STACK.md#references).
@@ -65,9 +66,32 @@ Expected corpus size and largest file (sets the `ingest.*` limits and the M2.3 t
 
 | Milestone | State |
 |---|---|
-| Milestone 1 | **not started** (tasks M1.0 to M1.13); no code exists. Gate: the M1.0 library re-check |
+| Milestone 1 | **implemented** (tasks M1.0 to M1.13 are committed on `feat/agentic-rag-m1`, reviewed in PR #2 and three architect and three QA rounds). The non-live suite passes on Python 3.11 and 3.12, with ruff and mypy clean. **Not executed (release gates):** any run against a real local model server (`local_stack_smoke`, the S7 checks, A9 latency numbers). **Executed on GitHub (run 52626646148):** lint, types and tests on 3.11 and 3.12, and the `offline-netns` job, all passed; the `Dependency audit` step failed on both test jobs and has been reworked (runtime lockfile only, eight waived advisories); `pip-audit` has not yet gone green until that change runs. Known limitations: [below](#known-limitations-m1) |
 | Milestone 2 | designs on file for M2.1 to M2.7 ([Appendix A](PLAN.md#appendix-a-milestone-2-and-3)); no trigger has fired |
 | Milestone 3 | not scheduled |
+
+## Known limitations (M1)
+
+Found by the architect and QA reviews of the M1 implementation and deliberately left as they are. Each entry says what happens and the recommended fix. B3 and B4 come from the first QA round (finding IDs B3 and B4); the QA reports are not part of this repository.
+
+- **`usage.llm_calls` counts only completed calls.** Attempts that time out or fail are not counted, so `usage` can show fewer calls than the model server received (QA B3), although AGENT.md and PROCESS F15 say usage shows calls already paid for. Fix: record the call (and an estimated token count) when an attempt starts in `guarded_call`.
+- **`allowed_hosts` accepts RFC 5737 documentation addresses** (192.0.2.x, 198.51.100.x, 203.0.113.x) when the owner lists them, because Python treats them as private (QA B4). Public addresses are still refused. Fix: reject the documentation ranges explicitly, or document that the list is owner-trusted.
+- **`HuggingFaceEmbeddings` loads lazily in the request path.** The first query builds the model, which blocks the event loop and, with `privacy.offline: false`, can reach the Hub for a missing model. Recommended: run once to download, then set `privacy.offline: true`; the fix is to warm the model at `rag serve` start.
+- **`Host: 0.0.0.0` is the only accepted non-loopback Host when `api.host` is `0.0.0.0`** (the loopback forms `localhost`, `127.0.0.1` and `[::1]` are also accepted). A LAN client that uses the machine's real address gets 403, so a non-loopback bind is awkward (it stays safe). Proper fix: an explicit `api.allowed_hosts` list.
+- **A role's `timeout_s` overrides the chat timeout.** `RoleOverride.timeout_s` defaults to 120 and always wins over `models.chat.timeout_s`, so a chat-level value is silently ignored for the dispatcher and synthesizer. Fix: default it to `None` and inherit from `models.chat`.
+- **The soft-deadline check budgets one synthesizer attempt, not its retries.** `soft + agent + synthesizer <= hard` holds for one attempt, but the synthesizer retries `agent_max_attempts` times, so a slow synthesis can hit the hard deadline and return the extractive fallback (safe, but not "always fits"). Fix: budget `agent_max_attempts` attempts, or clip the retries to the hard remainder.
+- **`--reset` can still leave an empty index when a failure only shows up after the wipe.** Paths, roots, run limits, the `--loader` name, HF id and HF options are validated first (audited: these are all the run inputs). What cannot be known up front: Hub-side failures with `--hf` (dataset not found, auth, network), the embedding server being unreachable or failing, and `ingest.max_embedding_chars_per_run`, which depends on the chunked text. Fix: load and embed into a new collection, then swap.
+
+- **Waived advisory: `chromadb` 1.5.9 (PYSEC-2026-311, PYSEC-2026-3813, PYSEC-2026-3814, PYSEC-2026-3815).** All four describe the Chroma *server* (HTTP API, auth providers, tenants, `trust_remote_code` on the server endpoint). This project uses only the embedded `PersistentClient` and never starts or contacts a Chroma server, so they do not apply. No fixed release exists. CI waives exactly these IDs, each with a reason; remove the waiver when a fixed release exists, and re-run `pip-audit` regularly (new advisories are not waived).
+- **Waived advisory: `orjson` 3.13.0 (PYSEC-2026-4403, PYSEC-2026-4404, PYSEC-2026-4405, PYSEC-2026-4406).** Memory-safety and hash-collision issues in `orjson.loads`/`dumps`. `orjson` is only a transitive dependency of `chromadb`; this project never imports it. Whether `chromadb` calls the affected functions on attacker-influenced data is **unverified** (reachability not checked). No fixed release exists. Remove the waiver when a fixed release exists, and re-run `pip-audit` regularly.
+- **Not audited: `pillow` 13.0.0 (CVE-2026-137940).** It comes only from `reportlab` in the dev group (the tests generate PDFs), not from the runtime closure, so the CI audit exports the runtime lockfile without the dev group and the advisory does not appear. The dev environment still contains it.
+
+### Release gates
+
+- **`offline-netns`: executed and passed** on a GitHub-hosted Ubuntu runner (GitHub Actions run 52626646148, job `offline-netns`): the suite ran with no network, and the negative control confirmed the namespace has no route out. The telemetry probe step is `continue-on-error`, so its result is a finding, not a gate; **the owner did not read its output**, so whether Chroma or `hf_xet` tried to phone home with the flags unset is still unrecorded. User namespaces remain blocked in the development and review sandboxes.
+- **Lint, types and tests passed on both Pythons (3.11 and 3.12)** in the same run. The only failure was the `Dependency audit` step on both test jobs: it audited the project itself (not on the index) and the dev group. The step now audits the exported runtime lockfile with eight waived advisories (see the entries above). `pip-audit` is a CI step and now **passes on both Pythons** ("No known vulnerabilities found, 13 ignored", reported by the owner after pushing `39c3e26`).
+- **`Secret scan` step: has not yet gone green.** After the audit it failed in CI on both Pythons with exit 1 and no printed output (the old inline check only set the exit code); locally the identical command reports nothing. The cause is unconfirmed: the suspected `.git/config` `extraheader` written by `actions/checkout` is not reported by `detect-secrets` 1.5.0 here (neither a short nor a 76-character made-up header), although a keyword-style value in `.git/config` is. The step now excludes `.git/` (`(^|/)\.git/`, which does not match `.github/`), and `scripts/check_secret_scan.py` prints each finding's file, line and type (never the value or its hash) and exits 1, so the next CI run names the file if it fails again.
+- No run against a real local model server (Ollama or an OpenAI-compatible one) has been executed: the `local_stack_smoke` live test, the A9 latency calibration, structured-output quality on a small model, and the check that the server refuses cloud models are all open. Everything model-facing ran against fakes, a fake Ollama-protocol server and a QA-owned fake server. These have not been executed.
 
 ## Open risks
 
@@ -75,8 +99,7 @@ All risks stay open until code exists ([PLAN](PLAN.md#risks)). Highest rated now
 
 ## Next steps
 
-1. The repo owner confirms or corrects the seven assumptions above.
-2. Independent re-review of the round-4 fixes (hermetic clients, guarantee wording, socket fixture and network-less run, HTTP hardening, tracing variables, serialised queries).
-3. Answer the open questions that size the limits (corpus size, which local model server and models).
-4. Start M1.0 (skeleton, CI, errors, types) and run its library re-check gate.
-5. When a local model server is available, run the S7 checks and the `local_stack_smoke` test (A9 numbers, cloud models refused); run the M1.13 telemetry probe.
+1. Review and merge PR #2 (Milestone 1). Push this branch and check that the `Secret scan` step goes green on both Pythons on GitHub (the failure it reports, if any, is now listed as file, line and type); open the `offline-netns` telemetry probe output and record the result here (the owner has not read it yet).
+2. When a local model server is available, run the S7 checks and the `local_stack_smoke` test (A9 numbers, cloud models refused).
+3. Answer the open questions that size the limits (corpus size, which local model server and models), and confirm or correct the seven assumptions above.
+4. Decide which of the [known limitations](#known-limitations-m1) to fix first (warm `HuggingFaceEmbeddings` at serve start, count failed attempts in `usage`, `api.allowed_hosts`, role `timeout_s` inheritance), then plan Milestone 2 (the triggers are in [PLAN](PLAN.md#milestones)).

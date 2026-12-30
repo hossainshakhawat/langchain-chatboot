@@ -4,7 +4,7 @@
 
 **See also:** [STATUS](STATUS.md) · [PLAN](PLAN.md) · [TECH_STACK](TECH_STACK.md) · [PROCESS](PROCESS.md)
 
-Agents here are **bounded pipelines, not free-form tool-calling agents**: a retrieval agent only embeds and searches, the LLM stages that read documents have no tools, and every step has a timeout and a retry budget ([ADR-001](TECH_STACK.md#adrs)). Requirements and the M1 task list are in [PLAN](PLAN.md); configuration keys named below are in [Configuration](TECH_STACK.md#configuration); failure rows (F9-F15, F19, F22) are in [Testing strategy](PROCESS.md#testing-strategy).
+Agents here are **bounded pipelines, not free-form tool-calling agents**: a retrieval agent only embeds and searches, the LLM stages that read documents have no tools, and every step has a timeout and a retry budget ([AD1](TECH_STACK.md#decisions)). Requirements and the M1 task list are in [PLAN](PLAN.md); configuration keys named below are in [Configuration](TECH_STACK.md#configuration); failure rows (F9-F15, F19, F22) are in [Testing strategy](PROCESS.md#testing-strategy).
 
 ## State graph
 
@@ -101,7 +101,7 @@ The agent's `fn` is `embed (guarded_call, timeout_s=agent_timeout_s)` then `sear
 - **Timeouts by caller.** The value given to `guarded_call` is the effective bound, so client settings must fit inside it: agent embedding uses `agent_timeout_s` with `models.embeddings.timeout_s <= agent_timeout_s` and `max_retries: 0` (validated; `run_with_policy` owns retries); dispatcher and synthesizer use `models.roles.<role>.timeout_s`; ingestion embedding batches use `models.embeddings.timeout_s`.
 - **Retries.** `agent_max_attempts` total attempts of the embed-then-search sequence; delay `min(max_backoff, initial * 2**(attempt-1))`, full jitter if enabled. **Transient errors:** `TimeoutError`, `httpx.TransportError` (including connection refused while a local server starts), `status_code` in {408, 409, 429, 500, 502, 503, 504}, classes named `*RateLimitError`, `*APIConnectionError`, `*APITimeoutError`; 401/403, model-not-found, validation and programming errors fail at once.
 - **Crash isolation.** The node catches `Exception` and returns `AgentResult(status="failed", error=AGENT_CRASH)`, because a raising branch discards the whole super-step (S1c). `BudgetExceeded` and `CancelledError` are re-raised.
-- **No node-level timeout (R1-B1).** S1b: `TimeoutPolicy(run_timeout=0.5)`, N=1, four 0.3 s tasks raised `NodeTimeoutError` at 0.50 s because queue wait counts, so a node timeout would turn normal queueing into a failed query.
+- **No node-level timeout (R1-B1).** A node timeout error raised inside a `Send` branch fails the whole `ainvoke` (S1c) and would discard crash isolation, so every step is bounded by its own `asyncio.timeout` inside the node and failures are returned as results. Whether queue wait counts against a node timeout is version-dependent (S1b was not reproduced on langgraph 1.3.6); the design does not rely on either behaviour.
 
 ### Backpressure
 
@@ -127,7 +127,7 @@ Tasks beyond N wait inside LangGraph (the wait counts against the request deadli
 
 **Startup checks** (`validate_runtime(cfg)`, run by `rag config validate` and `RagApp.build`):
 - Error: `request_timeout_s < agent_timeout_s`.
-- Error: `soft_deadline_s + agent_timeout_s + models.roles.synthesizer.timeout_s > request_timeout_s`, so a soft-deadline synthesis always fits before the hard deadline. Defaults: 240 + 30 + 120 = 390 <= 420.
+- Error: `soft_deadline_s + agent_timeout_s + models.roles.synthesizer.timeout_s > request_timeout_s`: this budgets **one synthesizer attempt** after the soft deadline, not its retries (`agent_max_attempts` times), so a slow synthesis with retries can still hit the hard deadline and return the extractive fallback. Defaults: 240 + 30 + 120 = 390 <= 420.
 - Warning: `N > max_subquestions`.
 - Warning: the **pre-synthesis worst case** exceeds `soft_deadline_s`. With `waits = sum(min(retry_max_backoff_s, retry_initial_backoff_s * 2**k) for k in range(agent_max_attempts - 1))`, M1 computes `dispatcher_timeout + ceil(M/N) * (agent_max_attempts * 2 * agent_timeout_s + waits)` (the dispatcher term is 0 with `passthrough`). Defaults: `60 + 1 * (2*2*30 + 0.5) = 180.5 s <= 240 s`.
 - **What the check does not bound (PR-2):** waiting caused by other queries (none inside one M1 process; another process on the same model server can still cause it), and local-server stalls (model loading, GPU contention). It bounds this query's own steps, not the query, and the warning text says so; those cases are what the soft and hard deadlines are for. The gate-aware version is in A.1.

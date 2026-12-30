@@ -14,7 +14,7 @@ A task is done when its listed tests pass and ruff and mypy are clean for the to
 
 ## Review gates
 
-- **Library re-check (M1.0):** before M1.7 and M1.10 start, re-run S1a, S1b, S1c, S3 on the locked versions; a failing item needs an ADR amendment.
+- **Library re-check (M1.0):** before M1.7 and M1.10 start, re-run S1a, S1b, S1c, S3 on the locked versions; a failing item needs an amendment to the affected decision (TECH_STACK, Decisions).
 - **Ledger gate (M1.11):** `every_section9_test_exists` (G8) fails if a test named in the STRIDE or failure-matrix tables is not defined under `tests/`.
 - **Socket-block fixture (Python-level):** patches `connect`, `connect_ex`, `sendto`, `create_connection` and `getaddrinfo`; any non-loopback use fails every non-live test. It catches Python-level egress only, not Rust code (Chroma, `hf_xet`) or threads that outlive a test.
 - **Network-less run (M1.13):** the offline suite also runs in a network namespace, which backs the claim for Rust code.
@@ -23,7 +23,7 @@ A task is done when its listed tests pass and ruff and mypy are clean for the to
 
 ## How decisions are recorded
 
-Owner decisions (D1-D4): [STATUS](STATUS.md#decisions), with date, the owner's words and the reading applied. Architecture decisions: ADR-001 to ADR-005 in [TECH_STACK](TECH_STACK.md#adrs), expanded by M1.11 into `docs/adr/NNNN-title.md`. Review findings carry ids (`R1-` to `R4-`, `PR-`) mapped in [Appendix B](#appendix-b-review-history). Risks (RK): [PLAN](PLAN.md#risks). Unconfirmed assumptions: [STATUS](STATUS.md#assumptions-awaiting-confirmation).
+Owner decisions (D1-D4): [STATUS](STATUS.md#decisions), with date, the owner's words and the reading applied. Architecture decisions: AD1 to AD5 in [TECH_STACK](TECH_STACK.md#decisions). Review findings carry ids (`R1-` to `R4-`, `PR-`) mapped in [Appendix B](#appendix-b-review-history). Risks (RK): [PLAN](PLAN.md#risks). Unconfirmed assumptions: [STATUS](STATUS.md#assumptions-awaiting-confirmation).
 
 ## Testing strategy
 
@@ -70,14 +70,14 @@ Boundaries: **B1** operator and HTTP client input; **B2** untrusted document con
 | # | B | Threat (STRIDE) | Mitigation | Tests |
 |---|---|---|---|---|
 | X1 | B2 | **Prompt injection via ingested documents** (T, E) | Chunks in escaped `<source n=..>` fences, "data only" prompts (ref 5), tolerant but schema-checked parsing, no tools, citation numbers validated in code, plain-text output. Mitigated, not eliminated (RK6) | `every_system_prompt_declares_sources_as_data`, `closing_tag_in_chunk_text_is_escaped`, `e2e_injection_chunk_cannot_alter_citation_set` |
-| X2 | B1, B2 | Path traversal, symlink escape (T, I) | `resolve(strict=True)` then `is_relative_to(trusted_root)` ([Loaders](TECH_STACK.md#loaders)); no symlink following; `data_dir` overlap rejected; HTTP paths under `allowed_roots`; no upload | `path_traversal_rejected`, `named_path_is_trusted_but_symlink_escape_rejected`, `api_ingest_path_outside_allowed_roots_403` |
+| X2 | B1, B2 | Path traversal, symlink escape (T, I) | `is_relative_to(trusted_root)` on the non-strict resolve first, then `resolve(strict=True)` for existence (so an outside path answers 403 whether or not it exists: no filesystem probe) ([Loaders](TECH_STACK.md#loaders)); no symlink following; `data_dir` overlap rejected; HTTP paths under `allowed_roots`; no upload | `path_traversal_rejected`, `named_path_is_trusted_but_symlink_escape_rejected`, `api_ingest_path_outside_allowed_roots_403` |
 | X3 | B2 | Huge file or PDF, parser DoS (D); extension spoofing (S) | Size check before reading, `max_pages`, `max_chunks_per_document`, loader timeout, magic bytes agree with extension | `file_too_large_rejected_before_read`, `pdf_too_many_pages`, `extension_content_mismatch_fails` |
 | X4 | B1, B5 | **HF dataset id reaches the local filesystem** (I, E); unpinned revision (T) | Id regex, local-path and builder rejection, no `data_files`/`data_dir`, no remote code ([HF datasets](TECH_STACK.md#hf-datasets)) | `hf_rejects_local_path`, `hf_rejects_builder_names`, `hf_never_passes_trust_remote_code` |
 | X5 | B1 | Resource exhaustion on the local machine (D) | Bounded fan-out, per-role `max_tokens`, `max_tokens_per_request`, `max_question_chars`, ingest run limits, deadlines | `budget_exceeded_raises_before_next_call`, `run_limits_abort_before_embedding` |
 | X6 | B1 | Secrets in config or logs (I) | Env-only secrets, `SecretStr`, key and value detectors ([Config mechanics](TECH_STACK.md#config-mechanics)); logs carry hashes and lengths, never chunk or question text | `secret_key_in_yaml_rejected`, `logs_never_contain_chunk_text_at_info` |
 | X7 | B3, B5 | **Document text sent to an outside provider (I)** | Provider allow-list, loopback-only endpoints, cloud model tags rejected, hermetic clients (no proxy, no redirect), by the privacy guard at startup and for every override ([Privacy guard](TECH_STACK.md#privacy-guard)); `allow_remote_providers: false` default | the Privacy guard tests, `client_does_not_follow_redirect_to_non_loopback`, `client_ignores_proxy_env`, `cloud_model_tag_rejected` |
 | X8 | B5 | **Telemetry or tracing exfiltrates prompts or usage (I)** | No tracing code; the four tracing variables rejected and force-disabled; library telemetry off ([Telemetry and offline](TECH_STACK.md#telemetry-and-offline)); Python-level socket-block fixture in every non-live test plus a network-less CI run (M1.13) | `tracing_env_rejected_while_remote_disallowed`, `set_telemetry_env_disables_all_four_tracing_vars`, `telemetry_flags_set_at_startup`, `full_pipeline_opens_no_non_loopback_socket`, `netns_blocks_non_loopback_connect` |
-| X9 | B4 | Concurrent writers corrupt the index (T, D) | `data_dir` mode 0700; single writer documented; HTTP answers `BUSY` during an ingest; embedding-model guard blocks mixed indexes | `data_dir_permissions_0700`, `embedding_mismatch_blocks_run`, `api_busy_returns_409` |
+| X9 | B4 | Concurrent writers corrupt the index (T, D) | `data_dir` created with mode 0700 (an existing directory is never chmodded; a loose mode logs `data_dir_permissions_open`; an unusable `data_dir` is `CONFIG_INVALID`); single writer documented; HTTP answers `BUSY` during an ingest; embedding-model guard blocks mixed indexes | `data_dir_permissions_0700`, `embedding_mismatch_blocks_run`, `api_busy_returns_409` |
 | X10 | B1 | HTTP misuse: DNS rebinding from a browser, network access without auth, parameter tampering, remote index wipe (S, T, E) | Host and Origin allow-list; loopback bind; non-loopback needs a token and logs a cleartext warning; token compared as bytes; unknown body fields (incl. `reset`) rejected; docs endpoints off; no model or URL parameters; URL-scheme paths rejected; filter keys whitelisted | `api_rejects_foreign_host_header`, `api_rejects_foreign_origin`, `api_token_required_when_set`, `api_non_ascii_token_gives_401`, `api_nonloopback_bind_without_token_refused`, `api_nonloopback_bind_warns_cleartext`, `api_rejects_unknown_fields`, `api_ingest_rejects_reset_field`, `api_docs_and_openapi_disabled`, `api_ingest_rejects_url_scheme_paths`, `filter_key_not_whitelisted_rejected` |
 | X11 | B3, B5 | **The local model server forwards text itself (I)**: Ollama cloud models, a gateway that forwards upstream | Residual risk the guard cannot see: `-cloud` and `:cloud` tags rejected; `OLLAMA_NO_CLOUD=1` and a default-deny OS egress rule for the service user are README deployment requirements; the live smoke test checks that the server refuses cloud models | `cloud_model_tag_rejected`; live: `local_stack_smoke` |
 
@@ -106,7 +106,7 @@ The plan went through four independent architecture-review rounds, each ending "
 
 | Id | Finding (short) | What the plan does |
 |---|---|---|
-| R1-B1 | Node-level timeout contradicted crash isolation | No node `TimeoutPolicy` (S1b), Execution policy (AGENT.md) |
+| R1-B1 | Node-level timeout contradicted crash isolation | No node `TimeoutPolicy` (S1c; S1b not reproduced on 1.3.6), Execution policy (AGENT.md) |
 | R1-B2 | Secret-key regex rejected the shipped example | Whole-name rule plus value patterns, Config mechanics (TECH_STACK.md) |
 | R1-M1, R1-M2 | "N agents" is per query; gate wait sat inside the attempt timeout | Per-query `max_concurrency` [Fan-out model](AGENT.md#fan-out); gate outside the step timeout, Execution policy (AGENT.md), A.1 |
 | R1-M3, R1-M4, R1-M11 | Single writer, incomplete fingerprints, unbacked recovery claim | Documented in M1; lock, `config_fingerprint`, `--reindex` in A.2 |
@@ -132,10 +132,10 @@ The plan went through four independent architecture-review rounds, each ending "
 | PR-11 | D1: no default provider | Required providers, `CONFIG_PROVIDER_NOT_SET`, no hosted-provider defaults, Config mechanics (TECH_STACK.md), [Startup validation](TECH_STACK.md#startup-validation), M1.1 |
 | PR-12 | D2: no OCR | Non-goal; `NO_TEXT_LAYER`, Loaders (TECH_STACK.md), M1.4 |
 | PR-13 | D3: plain HTTP API | M1 wrapper (three endpoints), [CLI and HTTP contract](TECH_STACK.md#cli-and-http-contract), M1.12; the old HTTP design in Appendix A (PLAN.md) is gone |
-| PR-14 | D4: nothing leaves the machine | Local-only models, privacy guard ([TECH_STACK](TECH_STACK.md#privacy-guard)), telemetry and offline rules ([TECH_STACK](TECH_STACK.md#telemetry-and-offline)), ADR-005; tracing and cost accounting removed |
+| PR-14 | D4: nothing leaves the machine | Local-only models, privacy guard ([TECH_STACK](TECH_STACK.md#privacy-guard)), telemetry and offline rules ([TECH_STACK](TECH_STACK.md#telemetry-and-offline)), AD5; tracing and cost accounting removed |
 | PR-15 | Break the PR content into five files by purpose | [STATUS](STATUS.md), [PLAN](PLAN.md), [AGENT](AGENT.md), [TECH_STACK](TECH_STACK.md), [PROCESS](PROCESS.md); section-number references became links; no design content dropped |
 | R4-M1 | Redirects and proxies could carry text off the machine | Hermetic clients (`trust_env=False`, `follow_redirects=False`, `127.0.0.1` literal), proxy and `OPENAI_PROXY` handling, redirect and proxy tests; M1.2 |
-| R4-M2 | "Nothing leaves the machine" stronger than the guard delivers | Guarantee stated precisely (G9, ADR-005, D4); `-cloud` tags rejected; `OLLAMA_NO_CLOUD=1` and an OS egress rule as deployment requirements; X11, RK15 |
+| R4-M2 | "Nothing leaves the machine" stronger than the guard delivers | Guarantee stated precisely (G9, AD5, D4); `-cloud` tags rejected; `OLLAMA_NO_CLOUD=1` and an OS egress rule as deployment requirements; X11, RK15 |
 | R4-M3 | Socket-block fixture proves less than claimed | Fixture patches five calls and is described as Python-level; network-less CI run, M1.13 |
 | R4-M4 | HTTP wrapper open to DNS rebinding, remote reset, docs endpoints | Host/Origin allow-list, no reset over HTTP, docs off, bytes compare, cleartext warning; M1.12 |
 | R4-M5 | Tracing guard named two of four variables and never disabled them | All four rejected and force-disabled; exact-`true` behaviour noted; M1.1 |

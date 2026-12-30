@@ -1,0 +1,93 @@
+[project]
+name = "agentic-rag"
+version = "0.1.0"
+description = "Local-only agentic RAG over a private corpus (LangChain + LangGraph)"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+  "langgraph>=1.3.6,<2",
+  "langchain>=1.7.1,<2",
+  "langchain-core>=1.9.7,<2",
+  "langchain-text-splitters>=1.2.0,<2",
+  "chromadb>=1.5.9,<2",
+  "datasets>=5.2,<6",
+  "pypdf>=7.4.2,<8",
+  "pydantic>=2.12,<3",
+  "pyyaml>=6,<7",
+  "structlog>=25,<27",
+  "typer>=0.20,<1",
+  "httpx>=0.29,<1",
+]
+
+[project.optional-dependencies]
+api = ["fastapi>=0.120,<1", "uvicorn>=0.38,<1"]
+ollama = ["langchain-ollama>=1.2,<2"]
+openai-compatible = ["langchain-openai>=1.8.11,<2"]
+local-embeddings = ["langchain-huggingface>=1,<2", "sentence-transformers>=5,<7"]
+
+[dependency-groups]
+dev = [
+  "pytest>=9,<10",
+  "pytest-asyncio>=1,<2",
+  "pytest-cov>=7,<9",
+  "ruff>=0.14",
+  "mypy>=2",
+  "types-pyyaml",
+  "pip-audit",
+  "detect-secrets",
+  "reportlab>=4",
+]
+
+[project.scripts]
+rag = "agentic_rag.cli:app"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/agentic_rag"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+markers = [
+  "live: needs a local model server or a public dataset download; never runs in CI",
+  "netns: needs the real network (or lack of it); skips the Python-level socket block",
+]
+filterwarnings = [
+  "error::pytest.PytestUnraisableExceptionWarning",
+  "ignore:legacy embedding function config:DeprecationWarning",  # chromadb 1.5.9 internals, on .configuration reads
+  "ignore:coroutine 'arun_with_retry' was never awaited:RuntimeWarning",  # langgraph 1.3.6: queued Send tasks dropped on cancel
+]
+
+[tool.coverage.run]
+source = ["agentic_rag"]
+branch = true
+
+[tool.coverage.report]
+fail_under = 85
+exclude_also = ["if TYPE_CHECKING:", "raise NotImplementedError"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S", "ASYNC"]
+ignore = ["S101", "S311"]
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["typer.Option", "typer.Argument"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S", "B011", "E501"]
+
+[tool.mypy]
+python_version = "3.11"
+ignore_missing_imports = true
+files = ["src"]
+check_untyped_defs = true
+warn_unused_ignores = true
