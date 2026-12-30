@@ -38,7 +38,7 @@ def test_the_readme_field_table_is_exactly_the_allow_list() -> None:
 def test_the_readme_says_what_is_never_sent_how_to_run_langfuse_and_what_is_not_verified() -> None:
     body = flat(section(README, "## Observability"))
     for needle in (
-        "uv sync --extra observability", "docker compose up -d", "127.0.0.1:3000:3000", "capture_content",
+        "uv sync --inexact --extra observability", "docker compose up -d", "127.0.0.1:3000:3000", "capture_content",
         "LANGFUSE_PUBLIC_KEY", "never", "question", "document text", "file path", "PRIVACY_VIOLATION",
         "/health", "has not been run against a real Langfuse server", "RAG_LIVE_LANGFUSE",
     ):  # fmt: skip
@@ -94,7 +94,7 @@ def test_the_readme_states_the_exit_loss_the_validate_limit_the_otlp_variables_a
     body = flat(section(README, "## Observability"))
     for needle in (
         "A slow but working server costs spans at exit", "abandoned and lost", "counted in `spans_dropped`",
-        "does not check that the SDK is installed", "uv sync --extra observability",
+        "does not check that the SDK is installed", "uv sync --inexact --extra observability",
         "every `OTEL_EXPORTER_OTLP_*` and `OTEL_EXPORTER_OTLP_TRACES_*` variable",
     ):  # fmt: skip
         assert needle in body, needle
@@ -106,3 +106,16 @@ def test_the_readme_states_the_exit_loss_the_validate_limit_the_otlp_variables_a
 def test_no_doc_uses_the_word_stacked_for_this_feature() -> None:
     for name, text in (("README", README), ("TECH_STACK", TECH), ("STATUS", STATUS), ("PROCESS", PROCESS)):
         assert "stacked" not in text.lower(), name
+
+
+def test_no_install_hint_for_the_extra_removes_the_other_extras() -> None:
+    """``uv sync`` is exact: ``uv sync --extra observability`` alone uninstalls fastapi, ollama and the rest."""
+    files = {
+        "README.md": README,
+        "docs/TECH_STACK.md": TECH,
+        "config/config.example.yaml": (REPO / "config" / "config.example.yaml").read_text(encoding="utf-8"),
+        "observability/factory.py": (REPO / "src/agentic_rag/observability/factory.py").read_text(encoding="utf-8"),
+    }
+    for name, text in files.items():
+        assert "uv sync --extra observability" not in text, f"{name}: say `uv sync --inexact --extra observability`"
+        assert "uv sync --inexact --extra observability" in text, name

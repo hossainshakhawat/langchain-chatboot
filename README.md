@@ -200,10 +200,14 @@ do not say whether headless initialization works with sign-up already disabled, 
 environment variables, never in a file**:
 
 ```bash
-uv sync --extra observability
+uv sync --inexact --extra observability
 export LANGFUSE_PUBLIC_KEY=...   # the variable NAMES are configurable: observability.langfuse.public_key_env / secret_key_env
 export LANGFUSE_SECRET_KEY=...
 ```
+
+`uv sync` is exact: without `--inexact` it removes every extra you did not name (a dry run against an environment with
+the `api` and `ollama` extras lists `fastapi`, `starlette`, `ollama` and `langchain-ollama` for removal). With
+`--inexact` the extras you already installed stay; or repeat all the `--extra` flags you use.
 
 ```yaml
 observability:
@@ -211,7 +215,7 @@ observability:
 ```
 
 `rag config validate` checks the host and the key formats (it does not contact the server, and it does not check that the
-SDK is installed: startup does, and exits 2 naming `uv sync --extra observability`). Configuration errors stop
+SDK is installed: startup does, and exits 2 naming `uv sync --inexact --extra observability`). Configuration errors stop
 startup with exit code 2 (`CONFIG_INVALID`: a missing host, a missing or malformed key variable, the SDK not
 installed); an unreachable or failing server never does.
 

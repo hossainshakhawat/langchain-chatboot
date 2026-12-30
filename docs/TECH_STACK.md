@@ -203,7 +203,7 @@ limits:
 api: {host: 127.0.0.1, port: 8080, token_env: null, max_concurrent_queries: 1}   # `rag serve`; token_env = NAME of an env var holding one static bearer token; null = no auth (loopback bind only; Host and Origin are still checked); max_concurrent_queries is 1 in M1: a second concurrent request gets BUSY
 observability:                     # optional, off by default (AD6, README: Observability)
   langfuse:
-    enabled: false                 # needs the extra: uv sync --extra observability
+    enabled: false                 # needs the extra: uv sync --inexact --extra observability
     host: null                     # http://127.0.0.1:3000 style; the privacy guard applies the model-endpoint rule (kind: observability)
     public_key_env: LANGFUSE_PUBLIC_KEY   # NAMES of environment variables; the keys never go in a file
     secret_key_env: LANGFUSE_SECRET_KEY

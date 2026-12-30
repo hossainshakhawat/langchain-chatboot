@@ -80,7 +80,7 @@ limits:
 api: {host: 127.0.0.1, port: 8080, token_env: null, max_concurrent_queries: 1}
 observability:
   langfuse:                        # optional monitoring in a SELF-HOSTED Langfuse on this machine (README: Observability)
-    enabled: false                 # off by default; needs the extra: uv sync --extra observability
+    enabled: false                 # off by default; needs the extra: uv sync --inexact --extra observability
     host: null                     # e.g. http://127.0.0.1:3000 (loopback, or an exact IP in privacy.allowed_hosts)
     public_key_env: LANGFUSE_PUBLIC_KEY   # NAMES of environment variables; the keys themselves never go in a file
     secret_key_env: LANGFUSE_SECRET_KEY   # pragma: allowlist secret (an env-var NAME)

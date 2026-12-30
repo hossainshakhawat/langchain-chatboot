@@ -29,7 +29,8 @@ def build_telemetry(cfg: AppConfig, env: Mapping[str, str] | None = None) -> Tel
     except ImportError:
         raise RagError(
             "CONFIG_INVALID",
-            "observability.langfuse.enabled needs the optional Langfuse SDK. Install it: uv sync --extra observability",
+            "observability.langfuse.enabled needs the optional Langfuse SDK. "
+            "Install it: uv sync --inexact --extra observability",
             {"field": "observability.langfuse.enabled", "extra": "observability"},
         ) from None
     try:

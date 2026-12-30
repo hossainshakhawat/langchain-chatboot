@@ -48,7 +48,7 @@ def test_enabled_monitoring_without_the_sdk_is_a_config_error_naming_the_extra()
     keys = {"LANGFUSE_PUBLIC_KEY": "pk-lf-test-0123456789", "LANGFUSE_SECRET_KEY": "sk-lf-test-fedcba9876"}  # pragma: allowlist secret
     with pytest.raises(RagError) as info:
         build_telemetry(cfg, keys)
-    assert info.value.code == "CONFIG_INVALID" and "uv sync --extra observability" in info.value.message
+    assert info.value.code == "CONFIG_INVALID" and "uv sync --inexact --extra observability" in info.value.message
 
 
 def test_a_disabled_config_needs_no_sdk_at_all() -> None:

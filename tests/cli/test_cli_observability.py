@@ -189,4 +189,4 @@ def test_enabled_without_the_sdk_installed_is_a_config_error_with_the_install_hi
     result = rag(config, "query", "anything?")
     assert result.exit_code == 2, result.stderr
     error = json.loads(result.stderr.strip().splitlines()[-1])["error"]
-    assert error["code"] == "CONFIG_INVALID" and "uv sync --extra observability" in error["message"]
+    assert error["code"] == "CONFIG_INVALID" and "uv sync --inexact --extra observability" in error["message"]
