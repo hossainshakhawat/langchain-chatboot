@@ -158,8 +158,12 @@ command that is still waiting for the server when it finishes (`rag query`, `rag
 no OpenTelemetry exit hook is left to join the exporter thread. Measured with the QA harness against a hanging
 server and a refused port, with `export_timeout_s: 30` and `flush_timeout_s: 2`: the command takes about 2.3 s
 longer than with monitoring off (it took 18 to 33 s longer before this was fixed). Worst case: **the time without
-monitoring + `flush_timeout_s` + about 0.2 s**, whatever `export_timeout_s` and `queue_size` are. A slow but
-working server can still make that wait use the whole `flush_timeout_s`. The counters (`spans_dropped`,
+monitoring + `flush_timeout_s` + about 0.2 s**, whatever `export_timeout_s` and `queue_size` are. **A slow but working
+server costs spans at exit:** a command that ends while spans are still queued waits at most `flush_timeout_s`, and
+whatever has not been sent by then is abandoned and lost (with a server that takes 0.5 s per request, QA saw 256 of
+1500 spans exported at `flush_timeout_s: 2`). Those spans are counted in `spans_dropped` in the `observability_summary`
+line (not left as `pending`), so exported + failed + dropped + pending always equals the spans started. Raise
+`flush_timeout_s` if you prefer to wait for them. The counters (`spans_dropped`,
 `export_failures`, `errors`, `redacted_fields`, `flush_timeouts`, `pending`, ...) and the flags `enabled` and
 `capture_content` are in `GET /health` under `observability` **only when monitoring is on** (with monitoring off the
 key is absent, so `/health` does not reveal the setting; numbers and flags only) and in the `observability_summary` log line at shutdown. Startup
@@ -201,7 +205,8 @@ observability:
   langfuse: {enabled: true, host: "http://127.0.0.1:3000", capture_content: false, sample_rate: 1.0}
 ```
 
-`rag config validate` checks the host and the key formats (it does not contact the server). Configuration errors stop
+`rag config validate` checks the host and the key formats (it does not contact the server, and it does not check that the
+SDK is installed: startup does, and exits 2 naming `uv sync --extra observability`). Configuration errors stop
 startup with exit code 2 (`CONFIG_INVALID`: a missing host, a missing or malformed key variable, the SDK not
 installed); an unreachable or failing server never does.
 
@@ -269,6 +274,12 @@ until the text changes or you pass `--reset`. No grader/rewriter loop. One write
 `--reset` validates paths, roots, run limits and Hugging Face id and options before it wipes anything, but Hub-side
 failures (dataset not found, auth, network) cannot be known up front: `--reset` with `--hf` can leave an empty index if
 the dataset then fails to load. Ingest the local corpus again, or pin and test the dataset first.
+
+**Monitoring and other Langfuse clients in the same process.** While the Langfuse client is built, the application sets
+`LANGFUSE_TRACING_ENABLED`, `LANGFUSE_DEBUG`, `OTEL_SDK_DISABLED` and removes the `OTEL_EXPORTER_OTLP_*` variables from
+the process environment (and restores them right after). The CLI and `rag serve` build one client at start, so this only
+matters to a library user who embeds the app in a process that builds other Langfuse or OpenTelemetry clients at the
+same time: they can see those values for that instant.
 
 More known limitations, each with what happens and the recommended fix, are in
 [docs/STATUS.md](docs/STATUS.md#known-limitations-m1): `usage.llm_calls` counts only completed calls, `allowed_hosts`

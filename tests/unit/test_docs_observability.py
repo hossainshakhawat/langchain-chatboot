@@ -90,6 +90,19 @@ def test_the_recipe_names_the_server_side_requirements_and_nothing_is_called_unr
     assert "startup with exit code 2" in body and "an unreachable or failing server never does" in body
 
 
+def test_the_readme_states_the_exit_loss_the_validate_limit_the_otlp_variables_and_the_shared_process_limit() -> None:
+    body = flat(section(README, "## Observability"))
+    for needle in (
+        "A slow but working server costs spans at exit", "abandoned and lost", "counted in `spans_dropped`",
+        "does not check that the SDK is installed", "uv sync --extra observability",
+        "every `OTEL_EXPORTER_OTLP_*` and `OTEL_EXPORTER_OTLP_TRACES_*` variable",
+    ):  # fmt: skip
+        assert needle in body, needle
+    assert "other Langfuse or OpenTelemetry clients" in flat(README)
+    assert "OTEL_EXPORTER_*" not in README + TECH + flat(PROCESS), "the wrong claim about 'OTEL_EXPORTER_*' is gone"
+    assert "Langfuse exit timing outliers" in STATUS
+
+
 def test_no_doc_uses_the_word_stacked_for_this_feature() -> None:
     for name, text in (("README", README), ("TECH_STACK", TECH), ("STATUS", STATUS), ("PROCESS", PROCESS)):
         assert "stacked" not in text.lower(), name
