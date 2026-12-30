@@ -236,8 +236,10 @@ firewall rule on the container bridge; note the Langfuse docs warn that "Host fi
 ports that Docker publishes", which is about inbound ports and shows that Docker bypasses simple host rules).
 This is not enforced or tested by this repository.
 
-`LANGFUSE_HOST`, `LANGFUSE_BASE_URL`, `OTEL_EXPORTER_*` and proxy variables in the environment are ignored by this
-integration (a warning is logged); only `observability.langfuse.host` is used. `LANGFUSE_TRACING_ENABLED`,
+`LANGFUSE_HOST` and `LANGFUSE_BASE_URL` are ignored (a warning is logged), and so are the proxy variables, every
+`OTEL_EXPORTER_OTLP_*` and `OTEL_EXPORTER_OTLP_TRACES_*` variable (endpoint, headers, certificate and client key files,
+compression, timeout, protocol: they are removed from the environment only while the exporter is built, then put back),
+`OTEL_RESOURCE_ATTRIBUTES` and `OTEL_SERVICE_NAME`; only `observability.langfuse.host` is used. `LANGFUSE_TRACING_ENABLED`,
 `LANGFUSE_DEBUG`, `OTEL_SDK_DISABLED` and `OTEL_TRACES_SAMPLER` cannot switch the export off or turn on verbose SDK
 logging: the client is built with an explicit sampler and those three variables forced to `true`, `false` and `false`
 only while it is constructed (your environment is restored afterwards). Spans that nobody reports for

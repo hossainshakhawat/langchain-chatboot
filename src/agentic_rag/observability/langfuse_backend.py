@@ -45,6 +45,7 @@ OTLP_PATH = "/api/public/otel/v1/traces"
 FLUSH_AT = 64  # spans per export batch
 FLUSH_INTERVAL_S = 1.0
 ENVIRONMENT = "default"  # the Langfuse "environment" every span carries; the operator's variables do not choose it
+_OTLP_ENV_PREFIX = "OTEL_EXPORTER_OTLP_"  # covers the generic and the _TRACES_ families
 # The only OTLP resource attributes; OTEL_RESOURCE_ATTRIBUTES and OTEL_SERVICE_NAME are not read.
 RESOURCE_ATTRIBUTES = {"service.name": "agentic-rag"}
 _OBSERVATION = "langfuse.observation."
@@ -251,6 +252,20 @@ def _forced_environment() -> Iterator[None]:
                 os.environ[name] = value
 
 
+@contextmanager
+def _without_otlp_environment() -> Iterator[None]:
+    """The OTLP exporter reads ``OTEL_EXPORTER_OTLP_*`` and ``OTEL_EXPORTER_OTLP_TRACES_*`` at construction: its
+    endpoint, headers, TLS files, compression, timeout and protocol. None of them may reach the wire or choose a
+    file, so they are removed while it is built and put back afterwards (also when construction raises)."""
+    saved = {name: value for name, value in os.environ.items() if name.startswith(_OTLP_ENV_PREFIX)}
+    for name in saved:
+        del os.environ[name]
+    try:
+        yield
+    finally:
+        os.environ.update(saved)
+
+
 def reconcile_after_s(export_timeout_s: float) -> float:
     """How long the exporter may stay silent before the facade reclaims spans nobody reported (see ``_reconcile``)."""
     return 3 * export_timeout_s + FLUSH_INTERVAL_S
@@ -264,17 +279,18 @@ def build_langfuse_backend(cfg: LangfuseConfig, host: str, env: Mapping[str, str
     session.trust_env = False  # no proxy, CA bundle or netrc from the environment
     session.max_redirects = 0  # a redirect raises instead of being followed
     token = base64.b64encode(f"{public_key}:{secret_key}".encode()).decode()
-    inner = OTLPSpanExporter(
-        endpoint=f"{host.rstrip('/')}{OTLP_PATH}",
-        headers={
-            "Authorization": f"Basic {token}",
-            "x-langfuse-sdk-name": "python",
-            "x-langfuse-public-key": public_key,
-            "x-langfuse-ingestion-version": "4",
-        },
-        timeout=timeout,
-        session=session,
-    )
+    with _without_otlp_environment():
+        inner = OTLPSpanExporter(
+            endpoint=f"{host.rstrip('/')}{OTLP_PATH}",
+            headers={
+                "Authorization": f"Basic {token}",
+                "x-langfuse-sdk-name": "python",
+                "x-langfuse-public-key": public_key,
+                "x-langfuse-ingestion-version": "4",
+            },
+            timeout=timeout,
+            session=session,
+        )
     reporter = _Reporter()
     exporter = _ReportingExporter(inner, reporter)
     _forget_existing_client(public_key)
