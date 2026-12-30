@@ -9,7 +9,10 @@ Everything that makes the SDK safe to run next to the privacy guard is in this f
 * fixed batching (the SDK's ``LANGFUSE_FLUSH_*`` and ``LANGFUSE_SAMPLE_RATE`` variables lose to explicit arguments);
 * an **export-stage allow-list** (``mask_otel_spans``) as a second line behind the facade's redaction: any attribute
   that is not an allow-listed metadata key with a valid value is deleted before the batch leaves the process (and
-  input/output are deleted unless ``capture_content``). If the filter itself fails, the SDK drops the whole batch.
+  input/output are deleted unless ``capture_content``). The structural attributes are checked too: the model name
+  must have the shape of a model name, the usage details only ``input``/``output`` counts, the level one of the
+  SDK's levels and the type one of the observation types this code creates. If the filter itself fails, the SDK drops
+  the whole batch.
 
 Verified against the pinned SDK with a loopback fake server (tests/unit/test_langfuse_backend.py), not from memory.
 """
@@ -61,15 +64,42 @@ _STRUCTURAL = frozenset(
 _CONTENT = frozenset({f"{_OBSERVATION}input", f"{_OBSERVATION}output", "langfuse.trace.input", "langfuse.trace.output"})
 _TOKEN_KEYS = {"input_tokens": "input", "output_tokens": "output"}
 _USAGE_KINDS = frozenset({"generation", "embedding"})
+# Fixed vocabularies of the structural attributes: the SDK's own levels and the observation types the facade creates.
+_LEVELS = frozenset({"DEBUG", "DEFAULT", "WARNING", "ERROR"})
+_TYPES = frozenset({"span", "generation", "embedding", "retriever"})
+_USAGE_NAMES = frozenset(_TOKEN_KEYS.values())
 
 
 # ---------------------------------------------------------------- export-stage allow-list
 
 
+def _valid_usage(value: Any) -> bool:
+    """Only token counts under the two names this code sets: ``{"input": n, "output": n}``."""
+    try:
+        decoded = json.loads(value) if isinstance(value, str) else value
+    except ValueError:
+        return False
+    if not isinstance(decoded, dict) or not set(decoded) <= _USAGE_NAMES:
+        return False
+    return all(is_valid_metadata(f"{name}_tokens", count) for name, count in decoded.items())
+
+
+def _valid_structural(key: str, value: Any) -> bool:
+    if key == f"{_OBSERVATION}model.name":
+        return is_valid_metadata("model", value)
+    if key == f"{_OBSERVATION}usage_details":
+        return _valid_usage(value)
+    if key == f"{_OBSERVATION}level":
+        return isinstance(value, str) and value in _LEVELS
+    return isinstance(value, str) and value in _TYPES  # f"{_OBSERVATION}type"
+
+
 def _keep(key: str, value: Any, capture_content: bool) -> bool:
     if key == "langfuse.environment":
         return value == ENVIRONMENT  # a fixed value: LANGFUSE_TRACING_ENVIRONMENT must not choose what is sent
-    if key in _STRUCTURAL or key.startswith("langfuse.internal."):
+    if key in _STRUCTURAL:
+        return _valid_structural(key, value)
+    if key.startswith("langfuse.internal."):
         return True
     if capture_content and key in _CONTENT:
         return True
