@@ -247,7 +247,11 @@ This is not enforced or tested by this repository.
 `LANGFUSE_HOST` and `LANGFUSE_BASE_URL` are ignored (a warning is logged), and so are the proxy variables, every
 `OTEL_EXPORTER_OTLP_*` and `OTEL_EXPORTER_OTLP_TRACES_*` variable (endpoint, headers, certificate and client key files,
 compression, timeout, protocol: they are removed from the environment only while the exporter is built, then put back),
-`OTEL_RESOURCE_ATTRIBUTES` and `OTEL_SERVICE_NAME`; only `observability.langfuse.host` is used. `LANGFUSE_TRACING_ENABLED`,
+`OTEL_RESOURCE_ATTRIBUTES` and `OTEL_SERVICE_NAME`; only `observability.langfuse.host` is used. The OpenTelemetry
+batch-processor variables (`OTEL_BSP_MAX_QUEUE_SIZE`, `OTEL_BSP_MAX_EXPORT_BATCH_SIZE`, `OTEL_BSP_SCHEDULE_DELAY`,
+`OTEL_BSP_EXPORT_TIMEOUT`) are not honoured either: they are removed while the client is built (a small queue size
+would drop spans the monitoring had admitted, and a value below the batch size would make the SDK refuse to start);
+the queue bound is `observability.langfuse.queue_size`. `LANGFUSE_TRACING_ENABLED`,
 `LANGFUSE_DEBUG`, `OTEL_SDK_DISABLED` and `OTEL_TRACES_SAMPLER` cannot switch the export off or turn on verbose SDK
 logging: the client is built with an explicit sampler and those three variables forced to `true`, `false` and `false`
 only while it is constructed (your environment is restored afterwards). Spans that nobody reports for
@@ -279,7 +283,7 @@ failures (dataset not found, auth, network) cannot be known up front: `--reset` 
 the dataset then fails to load. Ingest the local corpus again, or pin and test the dataset first.
 
 **Monitoring and other Langfuse clients in the same process.** While the Langfuse client is built, the application sets
-`LANGFUSE_TRACING_ENABLED`, `LANGFUSE_DEBUG`, `OTEL_SDK_DISABLED` and removes the `OTEL_EXPORTER_OTLP_*` variables from
+`LANGFUSE_TRACING_ENABLED`, `LANGFUSE_DEBUG`, `OTEL_SDK_DISABLED` and removes the `OTEL_EXPORTER_OTLP_*` and `OTEL_BSP_*` variables from
 the process environment (and restores them right after). The CLI and `rag serve` build one client at start, so this only
 matters to a library user who embeds the app in a process that builds other Langfuse or OpenTelemetry clients at the
 same time: they can see those values for that instant.

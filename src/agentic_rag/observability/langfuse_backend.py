@@ -6,7 +6,8 @@ Everything that makes the SDK safe to run next to the privacy guard is in this f
 * an own OTLP exporter on a ``requests`` session with ``trust_env=False`` and no redirects, an own ``httpx`` client
   (``trust_env=False``, ``follow_redirects=False``), an own tracer provider (the process-wide one is untouched), and
   media upload forced off, so ``LANGFUSE_HOST``, ``OTEL_EXPORTER_*`` and proxy variables cannot redirect traffic;
-* fixed batching (the SDK's ``LANGFUSE_FLUSH_*`` and ``LANGFUSE_SAMPLE_RATE`` variables lose to explicit arguments);
+* fixed batching (the SDK's ``LANGFUSE_FLUSH_*`` and ``LANGFUSE_SAMPLE_RATE`` variables lose to explicit arguments, and
+  the ``OTEL_BSP_*`` batch-processor variables are removed from the environment while the client is built);
 * an **export-stage allow-list** (``mask_otel_spans``) as a second line behind the facade's redaction: any attribute
   that is not an allow-listed metadata key with a valid value is deleted before the batch leaves the process (and
   input/output are deleted unless ``capture_content``). The structural attributes are checked too: the model name
@@ -25,7 +26,7 @@ import math
 import os
 import threading
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from typing import Any
 
 import httpx
@@ -49,6 +50,7 @@ FLUSH_AT = 64  # spans per export batch
 FLUSH_INTERVAL_S = 1.0
 ENVIRONMENT = "default"  # the Langfuse "environment" every span carries; the operator's variables do not choose it
 _OTLP_ENV_PREFIX = "OTEL_EXPORTER_OTLP_"  # covers the generic and the _TRACES_ families
+_BSP_ENV_PREFIX = "OTEL_BSP_"  # the SDK's BatchSpanProcessor: queue size, batch size, schedule delay, export timeout
 # The only OTLP resource attributes; OTEL_RESOURCE_ATTRIBUTES and OTEL_SERVICE_NAME are not read.
 RESOURCE_ATTRIBUTES = {"service.name": "agentic-rag"}
 _OBSERVATION = "langfuse.observation."
@@ -283,17 +285,28 @@ def _forced_environment() -> Iterator[None]:
 
 
 @contextmanager
-def _without_otlp_environment() -> Iterator[None]:
-    """The OTLP exporter reads ``OTEL_EXPORTER_OTLP_*`` and ``OTEL_EXPORTER_OTLP_TRACES_*`` at construction: its
-    endpoint, headers, TLS files, compression, timeout and protocol. None of them may reach the wire or choose a
-    file, so they are removed while it is built and put back afterwards (also when construction raises)."""
-    saved = {name: value for name, value in os.environ.items() if name.startswith(_OTLP_ENV_PREFIX)}
+def _without_environment(prefix: str) -> Iterator[None]:
+    saved = {name: value for name, value in os.environ.items() if name.startswith(prefix)}
     for name in saved:
         del os.environ[name]
     try:
         yield
     finally:
         os.environ.update(saved)
+
+
+def _without_otlp_environment() -> AbstractContextManager[None]:
+    """The OTLP exporter reads ``OTEL_EXPORTER_OTLP_*`` and ``OTEL_EXPORTER_OTLP_TRACES_*`` at construction: its
+    endpoint, headers, TLS files, compression, timeout and protocol. None of them may reach the wire or choose a
+    file, so they are removed while it is built and put back afterwards (also when construction raises)."""
+    return _without_environment(_OTLP_ENV_PREFIX)
+
+
+def _without_batch_processor_environment() -> AbstractContextManager[None]:
+    """The SDK's ``BatchSpanProcessor`` reads ``OTEL_BSP_*`` when it is built (queue size, batch size, delay,
+    timeout). A queue size of 100 made it drop spans the facade had admitted; one below the batch size made the
+    constructor raise, which turned monitoring off. Removed while the client is built, put back afterwards."""
+    return _without_environment(_BSP_ENV_PREFIX)
 
 
 def reconcile_after_s(export_timeout_s: float) -> float:
@@ -324,7 +337,7 @@ def build_langfuse_backend(cfg: LangfuseConfig, host: str, env: Mapping[str, str
     reporter = _Reporter()
     exporter = _ReportingExporter(inner, reporter)
     _forget_existing_client(public_key)
-    with _forced_environment():
+    with _forced_environment(), _without_batch_processor_environment():
         client = Langfuse(
             public_key=public_key,
             secret_key=secret_key,
