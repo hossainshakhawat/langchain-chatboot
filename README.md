@@ -162,7 +162,9 @@ monitoring + `flush_timeout_s` + about 0.2 s**, whatever `export_timeout_s` and 
 server costs spans at exit:** a command that ends while spans are still queued waits at most `flush_timeout_s`, and
 whatever has not been sent by then is abandoned and lost (with a server that takes 0.5 s per request, QA saw 256 of
 1500 spans exported at `flush_timeout_s: 2`). Those spans are counted in `spans_dropped` in the `observability_summary`
-line (not left as `pending`), so exported + failed + dropped + pending always equals the spans started. Raise
+line (not left as `pending`), so exported + failed + dropped + pending always equals the spans started (a span refused
+because the queue is full counts as started and as dropped; the children of a refused span are not created and are
+not counted). Raise
 `flush_timeout_s` if you prefer to wait for them. The counters (`spans_dropped`,
 `export_failures`, `errors`, `redacted_fields`, `flush_timeouts`, `pending`, ...) and the flags `enabled` and
 `capture_content` are in `GET /health` under `observability` **only when monitoring is on** (with monitoring off the

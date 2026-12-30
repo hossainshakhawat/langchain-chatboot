@@ -425,6 +425,7 @@ class GuardedTelemetry:
         self._warn_lost(lost)
         with self._lock:
             if self._pending >= self._queue_size:
+                self._n["spans_started"] += 1  # a refused span is still a span that was started, and it is dropped
                 self._n["spans_dropped"] += 1
                 return _DROPPED, NOOP_SPAN
             self._pending += 1

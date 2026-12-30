@@ -139,7 +139,7 @@ def test_a_raising_export_filter_is_reclaimed_counted_as_drops_and_monitoring_re
         after = tel.stats()
         tel.shutdown()
     assert after["spans_dropped"] >= 15 + 10, "the lost spans are counted as drops"
-    assert after["pending"] <= 1 and after["spans_started"] == 10 + 1, "monitoring accepts spans again"
+    assert after["pending"] == 1 and after["spans_started"] == 25 + 1, "monitoring accepts spans again"
 
 
 def test_flush_after_a_raising_export_filter_counts_the_swallowed_spans_as_dropped(monkeypatch: pytest.MonkeyPatch) -> None:

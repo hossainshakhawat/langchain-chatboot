@@ -1,9 +1,10 @@
 """R2-2, R2-3, R2-5: the accounting identity of the in-flight counters.
 
-    spans_started == spans_exported + export_failures + spans_dropped + pending        (no queue overflow)
+    spans_started == spans_exported + export_failures + spans_dropped + pending
 
 holds after every step, whatever the exporter does: reports late, reports more than it was given, never reports
-(spans swallowed by the SDK), or is abandoned at exit. Spans written off by the reconcile, by ``flush()`` or at
+(spans swallowed by the SDK), or is abandoned at exit, and also when the queue is full (a span refused at admission
+is counted as started and as dropped). Spans written off by the reconcile, by ``flush()`` or at
 shutdown are counted once, as dropped; a late report for them moves them from ``spans_dropped`` to ``spans_exported``
 (or ``export_failures``) instead of counting them twice.
 """
@@ -183,6 +184,19 @@ def test_the_identity_holds_after_every_step_of_a_random_history(seed: int) -> N
         started, total = identity(stats)
         assert started == total, f"seed {seed} step {step} after {action}: {show(stats)}"
         assert min(stats[k] for k in ("spans_exported", "export_failures", "spans_dropped", "pending")) >= 0
+
+
+def test_the_identity_holds_under_queue_overflow_before_and_after_flush() -> None:
+    tel, backend, _ = make(queue_size=10)
+    emit(tel, 25)  # nothing is reported, so 15 are refused at admission
+    stats = tel.stats()
+    assert (stats["spans_started"], stats["spans_dropped"], stats["pending"]) == (25, 15, 10), show(stats)
+    started, total = identity(stats)
+    assert started == total
+    tel.flush()  # the 10 waiting spans were swallowed by the backend: written off as dropped
+    stats = tel.stats()
+    started, total = identity(stats)
+    assert started == total == 25 and stats["spans_dropped"] == 25 and stats["pending"] == 0, show(stats)
 
 
 def test_a_backend_that_fails_to_start_or_end_a_span_leaves_the_identity_intact() -> None:
