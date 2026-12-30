@@ -143,6 +143,8 @@ class Backend(Protocol):
 
     def shutdown(self, timeout_s: float) -> None: ...
 
+    def abandon(self) -> None: ...  # stop waiting for the server: later exports fail at once
+
 
 # ---------------------------------------------------------------- no-op
 
@@ -456,4 +458,11 @@ class GuardedTelemetry:
             return
         self._closed = True
         self._bounded(self._backend.shutdown, "shutdown")
+        # Whatever happened, stop waiting for the server: a stalled export must not keep the process alive.
+        abandon = getattr(self._backend, "abandon", None)
+        if abandon is not None:
+            try:
+                abandon()
+            except Exception:  # noqa: BLE001
+                self._error()
         log.info("observability_summary", **self.stats())

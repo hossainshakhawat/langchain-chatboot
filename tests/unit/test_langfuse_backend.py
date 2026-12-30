@@ -345,6 +345,54 @@ def test_building_the_telemetry_does_not_announce_the_enabled_state_a_second_tim
     assert [e for e in logs if e["event"] == "observability_langfuse_enabled"] == []  # the guard logs it once
 
 
+def test_an_abandoned_exporter_fails_every_export_at_once_counts_it_and_never_calls_the_server() -> None:
+    from opentelemetry.sdk.trace.export import SpanExportResult
+
+    from agentic_rag.observability.langfuse_backend import _Reporter, _ReportingExporter
+
+    class Boom:
+        calls = 0
+
+        def export(self, spans: Any) -> Any:
+            Boom.calls += 1
+            return SpanExportResult.SUCCESS
+
+        def shutdown(self) -> None:
+            return None
+
+        def force_flush(self, timeout_millis: int = 0) -> bool:
+            Boom.calls += 1
+            return True
+
+    reports: list[tuple[int, bool]] = []
+    reporter = _Reporter()
+    reporter.sink = lambda n, ok: reports.append((n, ok))
+    exporter = _ReportingExporter(Boom(), reporter)  # type: ignore[arg-type]
+    assert exporter.export([object()] * 3) == SpanExportResult.SUCCESS and reports == [(3, True)]
+    exporter.abandon()
+    assert exporter.export([object()] * 5) == SpanExportResult.FAILURE
+    assert exporter.force_flush() is False
+    assert reports == [(3, True), (5, False)] and Boom.calls == 1, "nothing reached the inner exporter after abandon"
+
+
+def test_the_sdk_provider_has_no_atexit_hook_and_the_facade_registers_the_only_one() -> None:
+    import atexit
+
+    registered: list[Any] = []
+    real_register = atexit.register
+    atexit.register = lambda fn, *a, **k: registered.append(fn) or fn  # type: ignore[assignment]
+    try:
+        with fake_langfuse() as server:
+            tel = telemetry(server.url)
+            provider_hooks = [f for f in registered if getattr(f, "__qualname__", "").startswith("TracerProvider")]
+            ours = [f for f in registered if getattr(f, "__self__", None) is tel]
+            tel.shutdown()
+    finally:
+        atexit.register = real_register  # type: ignore[assignment]
+    assert provider_hooks == [], "the OpenTelemetry hook joins the exporter thread for as long as the server stalls"
+    assert len(ours) == 1
+
+
 def test_a_disabled_config_builds_the_shared_no_op_without_importing_the_sdk() -> None:
     cfg = make_config()
     tel = build_telemetry(cfg, env={})

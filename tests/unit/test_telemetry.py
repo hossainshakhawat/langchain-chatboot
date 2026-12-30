@@ -370,3 +370,29 @@ def test_every_allowed_field_is_emitted_by_some_call_site_so_the_allow_list_is_n
     text = "\n".join(p.read_text(encoding="utf-8") for p in src.rglob("*.py") if p.name != "telemetry.py")
     unused = [k for k in METADATA_FIELDS if not re.search(rf"\b{k}\s*=", text)]
     assert unused == [], unused
+
+
+def test_shutdown_always_ends_by_abandoning_the_backend_even_when_the_shutdown_hung_or_failed() -> None:
+    hung = FakeBackend()
+    hung.flush_seconds = 5.0  # shutdown() sleeps this long: the bounded join gives up
+    tel, _ = make(hung, flush_timeout_s=0.2)
+    tel.shutdown()
+    assert hung.abandoned == 1 and tel.stats()["flush_timeouts"] == 1
+    tel.shutdown()
+    assert hung.abandoned == 1, "idempotent"
+
+    broken = FakeBackend()
+    broken.fail = {"abandon"}
+    tel2, _ = make(broken)
+    tel2.shutdown()  # a failing abandon is swallowed and counted
+    assert tel2.stats()["errors"] >= 1
+
+
+def test_a_backend_without_abandon_is_still_shut_down() -> None:
+    class Minimal(FakeBackend):
+        abandon = None  # type: ignore[assignment]
+
+    backend = Minimal()
+    tel, _ = make(backend)
+    tel.shutdown()
+    assert len(backend.shutdowns) == 1

@@ -18,6 +18,7 @@ class FakeBackend:
         self.sink: Any = None
         self.fail: set[str] = set()
         self.flush_seconds = 0.0
+        self.abandoned = 0
 
     def bind(self, sink: Any) -> None:
         self.sink = sink
@@ -56,6 +57,11 @@ class FakeBackend:
     def shutdown(self, timeout_s: float) -> None:
         time.sleep(self.flush_seconds)
         self.shutdowns.append(timeout_s)
+
+    def abandon(self) -> None:
+        if "abandon" in self.fail:
+            raise RuntimeError("abandon failed")
+        self.abandoned += 1
 
     def everything(self) -> str:
         return repr((self.starts, self.updates, self.ends))

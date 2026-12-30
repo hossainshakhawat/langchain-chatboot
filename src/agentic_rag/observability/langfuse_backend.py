@@ -20,6 +20,7 @@ import base64
 import json
 import math
 import os
+import threading
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
@@ -103,12 +104,24 @@ class _Reporter:
 
 
 class _ReportingExporter(SpanExporter):
-    """Delegates to the OTLP exporter and tells the facade how many spans left (or were lost)."""
+    """Delegates to the OTLP exporter and tells the facade how many spans left (or were lost).
+
+    ``abandon()`` is the end of the line: once the facade has given up on a bounded shutdown, every remaining
+    batch returns FAILURE at once (reported as lost) instead of waiting out ``export_timeout_s`` and the OTLP
+    retry back-off for each of them. Without it the interpreter's exit path drained the queue batch by batch.
+    """
 
     def __init__(self, inner: SpanExporter, reporter: _Reporter) -> None:
         self._inner, self._reporter = inner, reporter
+        self._abandoned = threading.Event()
+
+    def abandon(self) -> None:
+        self._abandoned.set()
 
     def export(self, spans: Sequence[ReadableSpan]) -> SpanExportResult:
+        if self._abandoned.is_set():
+            self._reporter.report(len(spans), False)
+            return SpanExportResult.FAILURE
         try:
             result = self._inner.export(spans)
         except Exception:  # noqa: BLE001
@@ -120,6 +133,8 @@ class _ReportingExporter(SpanExporter):
         self._inner.shutdown()
 
     def force_flush(self, timeout_millis: int = 30000) -> bool:
+        if self._abandoned.is_set():
+            return False
         return bool(self._inner.force_flush(timeout_millis))
 
 
@@ -148,10 +163,18 @@ def _split(attrs: Mapping[str, Any], kind: str) -> tuple[dict[str, Any], dict[st
 
 
 class LangfuseBackend:
-    def __init__(self, client: Any, reporter: _Reporter, *, capture_content: bool) -> None:
+    def __init__(
+        self, client: Any, reporter: _Reporter, *, capture_content: bool, exporter: _ReportingExporter | None = None
+    ) -> None:
         self._client = client
         self._reporter = reporter
         self._capture = capture_content
+        self._exporter = exporter
+
+    def abandon(self) -> None:
+        """Stop waiting for the server: every export from now on fails at once (and is counted as lost)."""
+        if self._exporter is not None:
+            self._exporter.abandon()
 
     def bind(self, sink: Callable[[int, bool], None]) -> None:
         self._reporter.sink = sink
@@ -223,6 +246,7 @@ def build_langfuse_backend(cfg: LangfuseConfig, host: str, env: Mapping[str, str
         session=session,
     )
     reporter = _Reporter()
+    exporter = _ReportingExporter(inner, reporter)
     _forget_existing_client(public_key)
     client = Langfuse(
         public_key=public_key,
@@ -235,8 +259,10 @@ def build_langfuse_backend(cfg: LangfuseConfig, host: str, env: Mapping[str, str
         flush_at=FLUSH_AT,
         flush_interval=FLUSH_INTERVAL_S,
         sample_rate=1.0,  # sampling is decided by the facade, once per trace
-        tracer_provider=TracerProvider(),
-        span_exporter=_ReportingExporter(inner, reporter),
+        # No atexit hook: the OpenTelemetry one joins the exporter thread for as long as the server stalls, so
+        # the process would outlive our bounded shutdown. The facade owns shutdown (and registers its own hook).
+        tracer_provider=TracerProvider(shutdown_on_exit=False),
+        span_exporter=exporter,
         mask_otel_spans=export_filter(cfg.capture_content),
     )
-    return LangfuseBackend(client, reporter, capture_content=cfg.capture_content)
+    return LangfuseBackend(client, reporter, capture_content=cfg.capture_content, exporter=exporter)

@@ -54,7 +54,7 @@ def test_tech_stack_records_the_guard_rule_the_telemetry_row_the_health_field_an
     assert '"observability"' in TECH.split("| `GET /health`", 1)[1].split("\n", 1)[0]
     assert "`observability`" in TECH.split("`PRIVACY_VIOLATION` (`details.kind`:", 1)[1].split(")", 1)[0]
     verified = TECH.split("### Verified behaviours", 1)[1].split("### Ledger", 1)[0]
-    for row in ("L1", "L2", "L3", "L4", "L5", "L6", "L7", "L8", "L9", "L10"):
+    for row in ("L1", "L2", "L3", "L4", "L5", "L6", "L7", "L8", "L9", "L10", "L12"):
         assert f"| {row}" in verified, row
     assert "not verified" in verified.lower() or "not run" in verified.lower()
 

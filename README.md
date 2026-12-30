@@ -144,9 +144,17 @@ Span names: `rag.query`, `dispatcher`, `retrieval_agent` (a Langfuse *retriever*
 `llm.dispatcher` / `llm.synthesizer` (Langfuse *generations*, with model and token usage), `embed` (an *embedding*),
 `rag.ingest`.
 
-**Failure isolation.** Langfuse down, slow, full or misconfigured never fails, slows or changes a query or an ingest.
-Spans are handed to a background exporter; at most `queue_size` are in flight and the rest are dropped and counted;
-export errors are counted and logged once; flush at exit is bounded by `flush_timeout_s`. The counters (`spans_dropped`,
+**Failure isolation.** Langfuse down, slow, full or misconfigured never fails or changes a query or an ingest, and
+span creation never waits on the network. Spans are handed to a background exporter; at most `queue_size` are in
+flight and the rest are dropped and counted; export errors are counted and logged once. **Exit is bounded:** a
+command that is still waiting for the server when it finishes (`rag query`, `rag ingest`) waits at most
+`flush_timeout_s` (+ about 0.1 s) and then abandons the rest: every later export fails at once and is counted, and
+no OpenTelemetry exit hook is left to join the exporter thread. Measured with the QA harness against a hanging
+server and a refused port, with `export_timeout_s: 30` and `flush_timeout_s: 2`: the command takes about 2.3 s
+longer than with monitoring off (it took 18 to 33 s longer before this was fixed). Worst case: **the time without
+monitoring + `flush_timeout_s` + about 0.2 s**, whatever `export_timeout_s` and `queue_size` are. A slow but
+working server can still make that wait use the whole `flush_timeout_s`. `rag serve` stops within the same bound
+after SIGTERM. The counters (`spans_dropped`,
 `export_failures`, `errors`, `redacted_fields`, `flush_timeouts`, `pending`, ...) are in `GET /health` under
 `observability` when monitoring is on (numbers only) and in the `observability_summary` log line at shutdown. Startup
 fails only for **config** errors: a host the guard rejects, a missing or malformed key variable, a bad value, or the

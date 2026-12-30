@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import atexit
 import os
 from collections.abc import Mapping
 
@@ -36,7 +37,7 @@ def build_telemetry(cfg: AppConfig, env: Mapping[str, str] | None = None) -> Tel
     except Exception as exc:  # noqa: BLE001 - monitoring must never stop the application from starting
         log.warning("langfuse_unavailable", error_type=type(exc).__name__, note="monitoring is off for this process")
         return NOOP
-    return GuardedTelemetry(
+    telemetry = GuardedTelemetry(
         backend,
         capture_content=lf.capture_content,
         max_content_chars=lf.max_content_chars,
@@ -44,3 +45,8 @@ def build_telemetry(cfg: AppConfig, env: Mapping[str, str] | None = None) -> Tel
         sample_rate=lf.sample_rate,
         flush_timeout_s=lf.flush_timeout_s,
     )
+    # A caller that never calls close() (a library user, a startup that failed later) still exits within the same
+    # bound: shutdown() is idempotent and ends by abandoning the exporter. Registered after the SDK's own hook, so
+    # it runs first (atexit is last in, first out).
+    atexit.register(telemetry.shutdown)
+    return telemetry
