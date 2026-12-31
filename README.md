@@ -154,9 +154,14 @@ Span names: `rag.query`, `dispatcher`, `retrieval_agent` (a Langfuse *retriever*
 `llm.dispatcher` / `llm.synthesizer` (Langfuse *generations*, with model and token usage), `embed` (an *embedding*),
 `rag.ingest`, `rag.startup`.
 
-**Rejected requests.** A query that is refused before the graph runs (`INVALID_REQUEST`, or a model override the
-privacy guard rejects) leaves one `rag.query` root span in error with its `error_code`, the request id and the
-question length, nothing else, and a `query_rejected` log line with the same id. A store that cannot be opened after
+**Rejected requests.** A query that `RagApp.query` refuses before the graph runs (`INVALID_REQUEST` from its own checks,
+such as a blank or over-long question or a filter key that is not allowed, or a model override the privacy guard
+rejects) leaves one `rag.query` root span in error with its `error_code`, the request id and the
+question length, nothing else, and a `query_rejected` log line with the same id. This covers only what happens inside
+`RagApp.query`, after the HTTP layer has parsed and validated the request: a body the HTTP layer already refuses
+(`POST /query` with invalid JSON, a body that is too large, an unknown field, or a value out of range such as
+`top_k: 0`) is also answered `INVALID_REQUEST` (400) but never reaches `RagApp.query`, so it leaves no span and no
+`query_rejected` line. A store that cannot be opened after
 the monitoring client exists (`EMBEDDING_MISMATCH`, an unusable store) leaves one `rag.startup` root with its
 `error_code`. **Deliberately not traced:** anything that fails before the monitoring client is built (configuration
 errors, `PRIVACY_VIOLATION` including a rejected Langfuse host, an unusable `data_dir`): the privacy guard decides
