@@ -20,7 +20,7 @@ from agentic_rag.graph.planning import (
     source_of,
     strip_invalid_markers,
 )
-from agentic_rag.graph.prompts import SYSTEM_PROMPTS, USER_SYNTH
+from agentic_rag.graph.prompts import SYSTEM_PROMPTS, user_message
 from agentic_rag.graph.state import RagState
 from agentic_rag.observability import current_telemetry
 from agentic_rag.runtime import RunContext, guarded_call, run_with_policy
@@ -42,7 +42,7 @@ def make_synthesizer(deps: GraphDeps):
 
         messages = [
             SystemMessage(SYSTEM_PROMPTS["synthesizer"]),
-            HumanMessage(USER_SYNTH.format(sources=render_sources(context), question=state["question"])),
+            HumanMessage(user_message(render_sources(context), state["question"])),
         ]
         role_timeout = cfg.models.roles.synthesizer.timeout_s
         remaining = ctx.deadline.hard_remaining()
