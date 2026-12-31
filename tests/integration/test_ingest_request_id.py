@@ -98,6 +98,19 @@ async def test_an_ingest_log_line_carries_the_run_id_and_none_of_the_callers_oth
     assert "CANARY-DOCUMENT-TEXT" not in out
 
 
+async def test_a_retry_during_an_ingest_carries_the_run_id(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    app, _, _ = build(tmp_path)
+    inbox = tmp_path / "in"
+    inbox.mkdir()
+    (inbox / "good.txt").write_text("The kettle is on the second shelf of the pantry cupboard.\n" * 3)
+    app.embeddings.fail.append(ConnectionError("blip"))  # type: ignore[attr-defined]
+    configure_logging(level="INFO", fmt="json")
+    report = await app.ingest([Source(kind="path", uri=str(inbox), path=inbox, trusted_root=inbox)])
+    events = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith("{")]
+    [retry] = [e for e in events if e["event"] == "retry_scheduled"]
+    assert retry["request_id"] == report.request_id and report.documents_ingested == 1
+
+
 async def test_a_clean_ingest_keeps_the_default_level(tmp_path: Path) -> None:
     app, backend, _ = build(tmp_path)
     inbox = tmp_path / "in"

@@ -7,6 +7,7 @@ import random
 
 import httpx
 import pytest
+import structlog.testing
 from langchain_core.messages import AIMessage
 
 from agentic_rag.errors import BudgetExceeded, RagError
@@ -243,6 +244,17 @@ async def test_retry_then_success_with_exponential_backoff() -> None:
     assert isinstance(outcome, PolicyOutcome)
     assert (outcome.status, outcome.value, outcome.attempts) == ("ok", "done", 3)
     assert sleeper.delays == [0.5, 1.0]
+
+
+async def test_a_retry_log_carries_the_request_id_it_is_given_and_none_otherwise() -> None:
+    async def fn() -> str:
+        raise StatusError(503)
+
+    with structlog.testing.capture_logs() as logs:
+        await run_with_policy(fn, **policy(Sleeper(), max_attempts=2), request_id="abc123")  # type: ignore[arg-type]
+        await run_with_policy(fn, **policy(Sleeper(), max_attempts=2))  # type: ignore[arg-type]
+    first, second = [entry for entry in logs if entry["event"] == "retry_scheduled"]
+    assert first["request_id"] == "abc123" and "request_id" not in second
 
 
 async def test_backoff_is_capped() -> None:

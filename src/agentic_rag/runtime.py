@@ -223,9 +223,15 @@ async def run_with_policy(
     is_transient: Callable[[BaseException], bool] = is_transient,
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     rng: random.Random | None = None,
+    request_id: str | None = None,
 ) -> PolicyOutcome[T]:
-    """Retry transient failures. No gate, no timeout of its own. ``BudgetExceeded`` and cancellation pass through."""
+    """Retry transient failures. No gate, no timeout of its own. ``BudgetExceeded`` and cancellation pass through.
+
+    ``request_id`` names the query in the retry log line, so overlapping queries can be told apart; an ingest run
+    gets its id from the logging context instead.
+    """
     rng = rng or random.Random()  # noqa: S311 - jitter, not security
+    who = {} if request_id is None else {"request_id": request_id}
     last: Exception | None = None
     attempts = 0
     while attempts < max_attempts:
@@ -241,6 +247,7 @@ async def run_with_policy(
             delay = min(max_backoff_s, initial_backoff_s * 2 ** (attempts - 1))
             log.warning(
                 "retry_scheduled",
+                **who,
                 attempt=attempts,
                 max_attempts=max_attempts,
                 error_code=error_info(exc).code,

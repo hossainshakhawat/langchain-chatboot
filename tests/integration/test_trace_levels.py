@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -9,8 +10,10 @@ import pytest
 
 from agentic_rag.errors import RagError
 from agentic_rag.observability import GuardedTelemetry
+from agentic_rag.observability.logging import configure_logging
 from tests.fake_backend import CANARY, FakeBackend
 from tests.fakes import ScriptedChatModel
+from tests.integration.test_graph import plan
 from tests.integration.test_observability_graph import QUESTION, build, seed
 
 FAST = {"agent_max_attempts": 2, "retry_initial_backoff_s": 0.0, "retry_max_backoff_s": 0.0, "retry_jitter": False}
@@ -127,6 +130,38 @@ def test_a_child_error_marks_the_root_only_once_and_never_overrides_a_level_set_
         raise ValueError("y")
     root3 = backend3.span("rag.query")
     assert root3["error"] is True and root3["status_message"] == "exception"
+
+
+def retry_and_finish_events(out: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    events = [json.loads(line) for line in out.splitlines() if line.startswith("{")]
+    [retry] = [e for e in events if e["event"] == "retry_scheduled"]
+    [finished] = [e for e in events if e["event"] == "query_finished"]
+    return retry, finished
+
+
+@pytest.mark.parametrize("stage", ["synthesizer", "retrieval_agent", "dispatcher"])
+async def test_a_retry_names_the_query_it_belongs_to(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], stage: str
+) -> None:
+    """Review: a recovered query logged retry_scheduled without a request_id, so with overlapping requests the
+    retry could not be tied to its query."""
+    configure_logging(level="INFO", fmt="json")
+    blip = ConnectionError("boom " + CANARY)
+    if stage == "synthesizer":
+        app, _, _ = build(tmp_path, synth=ScriptedChatModel(script=[blip, "Fine [1]."]), agents=FAST)
+    elif stage == "dispatcher":
+        model = ScriptedChatModel(structured=[blip, plan(QUESTION)])
+        app, _, _ = build(tmp_path, dispatcher_model=model, dispatcher={"strategy": "llm"}, agents=FAST)
+    else:
+        app, _, _ = build(tmp_path, synth=ScriptedChatModel(script=["Fine [1]."]), agents=FAST)
+    await seed(app)
+    if stage == "retrieval_agent":
+        app.embeddings.fail.append(blip)  # type: ignore[attr-defined]
+    capsys.readouterr()  # only this query's lines
+    result = await app.query(QUESTION)
+    retry, finished = retry_and_finish_events(capsys.readouterr().out)
+    assert retry["request_id"] == finished["request_id"] == result.request_id
+    assert CANARY not in json.dumps(retry)
 
 
 async def test_a_retry_after_an_upstream_error_is_logged_without_the_message(

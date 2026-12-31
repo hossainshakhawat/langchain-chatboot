@@ -170,7 +170,7 @@ code) or the word `exception` (the class name is in `error_type`). A `retrieval_
 is `ERROR` too, with the same code its `embed` child shows (`TIMEOUT` for a timeout, otherwise the classified code such
 as `UPSTREAM_MODEL_ERROR`); an agent stopped by the token budget has `status=failed` and `error_code=BUDGET_EXCEEDED`.
 The text is always one of this code's own status strings (`degraded`, `extractive_fallback`, `documents_failed`, `child_error`, `exception`) or one of its known error codes, never
-a message. Each retry is logged as `retry_scheduled` with the attempt, the error code and class (never the message).
+a message. Each retry is logged as `retry_scheduled` with the request id of its query or ingest run, the attempt, the error code and class (never the message).
 An honest refusal (`NOT_FOUND`, empty context) is not a warning.
 
 **Timing.** A span's duration is the time spent inside that step of the running process. The `rag.query` root starts

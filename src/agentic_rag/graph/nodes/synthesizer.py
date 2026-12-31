@@ -68,6 +68,7 @@ def make_synthesizer(deps: GraphDeps):
             initial_backoff_s=cfg.agents.retry_initial_backoff_s,
             max_backoff_s=cfg.agents.retry_max_backoff_s,
             jitter=cfg.agents.retry_jitter,
+            request_id=ctx.request_id,
         )
         if outcome.status != "ok":
             error = outcome.error
