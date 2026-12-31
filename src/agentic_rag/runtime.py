@@ -53,7 +53,13 @@ class UsageTracker:
         return self._input + self._output
 
     def check_budget(self) -> None:
+        """Before a call: a spent budget (used >= max) leaves nothing to start another call with."""
         if self.total_tokens() >= self.max_tokens:
+            raise BudgetExceeded({"max_tokens_per_request": self.max_tokens, "used": self.total_tokens()})
+
+    def check_overrun(self) -> None:
+        """After a call: the maximum is inclusive, so only used > max is an overrun (same error as ``check_budget``)."""
+        if self.total_tokens() > self.max_tokens:
             raise BudgetExceeded({"max_tokens_per_request": self.max_tokens, "used": self.total_tokens()})
 
     def record(self, role: str, result: object, est_tokens: int = 0) -> tuple[int, int, bool]:

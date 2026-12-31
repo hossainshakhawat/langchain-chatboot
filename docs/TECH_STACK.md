@@ -199,7 +199,7 @@ limits:
   soft_deadline_s: 240             # SOFT deadline: stop starting work, synthesize from what is collected (degraded)
   extractive_fallback: true        # false: raise the original error instead of returning excerpts
   extractive_max_chunks: 5
-  max_tokens_per_request: 60000    # estimated tokens (chars/4) when the server reports no usage; checked before every call and again after the synthesizer's call
+  max_tokens_per_request: 60000    # estimated tokens (chars/4) when the server reports no usage; checked before every call (a spent budget, used >= max, stops it) and again after the synthesizer's call (the maximum is inclusive: only used > max discards the answer)
 api: {host: 127.0.0.1, port: 8080, token_env: null, max_concurrent_queries: 1}   # `rag serve`; token_env = NAME of an env var holding one static bearer token; null = no auth (loopback bind only; Host and Origin are still checked); max_concurrent_queries is 1 in M1: a second concurrent request gets BUSY
 observability:                     # optional, off by default (AD6, README: Observability)
   langfuse:

@@ -88,7 +88,7 @@ Fields without a reducer are overwritten; `operator.add` appends; parallel updat
 ```python
 # runtime.py
 async def guarded_call(tracker, gates: Gates | None, role: str, fn, *, timeout_s: float | None, est_tokens: int = 0) -> T:
-    tracker.check_budget()                                   # cheap early exit
+    tracker.check_budget()                                   # cheap early exit: used >= max leaves no budget to start a call
     async with (gates.llm if gates else nullcontext()):      # M1: gates is None. M2: the permit wait is NOT covered by timeout_s
         tracker.check_budget()                               # re-check after the permit
         async with asyncio.timeout(timeout_s): result = await fn()     # TimeoutError is transient
@@ -145,7 +145,7 @@ Small local models return malformed output more often (RK12). The **dispatcher**
 | An agent fails, times out or is skipped | siblings are kept | `degraded`, `agent_results[].status` |
 | Every agent failed | `ALL_AGENTS_FAILED` (`REQUEST_TIMEOUT` when the soft deadline skipped them all) | error |
 | Soft deadline passed | unstarted agents `skipped`; synthesize from what was collected | `degraded`, `soft_deadline_hit`, `deadline_hit=soft` |
-| Hard deadline, synthesizer failure, or `BudgetExceeded` in the synthesizer (before its call, or because its own call spent the budget), with chunks | extractive fallback, no model call | `status=extractive_fallback`, `answer_mode=extractive`, `deadline_hit` |
+| Hard deadline, synthesizer failure, or `BudgetExceeded` in the synthesizer (before its call, because the budget was already spent (used >= max), or because its own call used more than the maximum (used > max; exactly the maximum keeps the answer)), with chunks | extractive fallback, no model call | `status=extractive_fallback`, `answer_mode=extractive`, `deadline_hit` |
 | Same, with no chunks, or `extractive_fallback: false` | the original error | error |
 | Insufficient evidence | M1: always the fixed `abstain_message` (no model text, no citations); [M2.2] `hedge` runs the hedging prompt | `status=insufficient_evidence` |
 | [M2.2] Grader or rewriter error | treat as sufficient, or go to the synthesizer | `degraded` |

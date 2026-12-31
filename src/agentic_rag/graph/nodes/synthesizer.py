@@ -75,9 +75,10 @@ def make_synthesizer(deps: GraphDeps):
             if error is None or error.code == "INTERNAL":
                 raise RagError("INTERNAL", "The synthesizer failed unexpectedly.")
             raise UpstreamModelError(details=error.details)
-        # The budget is checked before every call; this is the last call, so check what it cost as well. A spent
-        # budget ends the query like one spent before the call: the extractive fallback (or BUDGET_EXCEEDED).
-        ctx.tracker.check_budget()
+        # Before a call a spent budget (used >= max) stops it. This is the last call and the maximum is inclusive, so
+        # after it only used > max is an overrun: spending exactly the maximum keeps the answer. An overrun ends the
+        # query like a budget spent before the call: the extractive fallback (or BUDGET_EXCEEDED).
+        ctx.tracker.check_overrun()
         text = content_text(outcome.value.content).strip()  # type: ignore[union-attr]
         # Wrappers the model copied come off first: a refusal inside <source ...> tags is still a refusal.
         text = clean_answer(text, [source_of(chunk) for chunk in context])

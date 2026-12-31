@@ -91,6 +91,21 @@ def test_budget_exceeded_raises_before_next_call() -> None:
     assert info.value.code == "BUDGET_EXCEEDED"
 
 
+def test_the_maximum_is_inclusive_after_a_call_and_spent_before_the_next_one() -> None:
+    """Used == max: no budget left to start another call, but the call that reached it did not overrun."""
+    tracker = UsageTracker(max_tokens=10)
+    tracker.record("synthesizer", [[0.0]], est_tokens=10)
+    assert tracker.total_tokens() == 10
+    tracker.check_overrun()  # exactly the maximum is not an overrun
+    with pytest.raises(BudgetExceeded):
+        tracker.check_budget()  # but nothing is left for another call
+    tracker.record("synthesizer", [[0.0]], est_tokens=1)
+    with pytest.raises(BudgetExceeded) as info:
+        tracker.check_overrun()  # 11 > 10
+    assert info.value.code == "BUDGET_EXCEEDED"
+    assert info.value.details == {"max_tokens_per_request": 10, "used": 11}
+
+
 async def test_guarded_call_checks_budget_before_calling() -> None:
     tracker = UsageTracker(max_tokens=1)
     tracker.record("embed", [[0.0]], est_tokens=5)
