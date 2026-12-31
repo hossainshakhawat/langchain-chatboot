@@ -149,7 +149,15 @@ integer >= 0; `number` a finite number >= 0; `flag` true or false.
 
 Span names: `rag.query`, `dispatcher`, `retrieval_agent` (a Langfuse *retriever*), `aggregate`, `synthesizer`,
 `llm.dispatcher` / `llm.synthesizer` (Langfuse *generations*, with model and token usage), `embed` (an *embedding*),
-`rag.ingest`.
+`rag.ingest`, `rag.startup`.
+
+**Rejected requests.** A query that is refused before the graph runs (`INVALID_REQUEST`, or a model override the
+privacy guard rejects) leaves one `rag.query` root span in error with its `error_code`, the request id and the
+question length, nothing else, and a `query_rejected` log line with the same id. A store that cannot be opened after
+the monitoring client exists (`EMBEDDING_MISMATCH`, an unusable store) leaves one `rag.startup` root with its
+`error_code`. **Deliberately not traced:** anything that fails before the monitoring client is built (configuration
+errors, `PRIVACY_VIOLATION` including a rejected Langfuse host, an unusable `data_dir`): the privacy guard decides
+whether a monitoring host may be contacted at all, so a refusal by the guard must not open a connection of its own.
 
 **Failure isolation.** Langfuse down, slow, full or misconfigured never fails or changes a query or an ingest, and
 span creation never waits on the network. Spans are handed to a background exporter; at most `queue_size` are in

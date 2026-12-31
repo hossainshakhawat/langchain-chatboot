@@ -158,7 +158,8 @@ The graph, the nodes and `guarded_call` report to a `Telemetry` facade (`observa
 
 | Span | Where | Fields set |
 |---|---|---|
-| `rag.query` | `graph/run.py: run_query` (root) | `request_id`, `question_chars`; at the end `status`, `answer_mode`, `degraded`, `deadline_hit`, `rounds`, `citations`, `answer_chars`, token and call totals; on failure `error_code` |
+| `rag.query` | `graph/run.py: run_query` (root); a request refused before the graph (`app.py: RagApp.query`) opens the same root with only `request_id`, `question_chars` and `error_code` | `request_id`, `question_chars`; at the end `status`, `answer_mode`, `degraded`, `deadline_hit`, `rounds`, `citations`, `answer_chars`, token and call totals; on failure `error_code` |
+| `rag.startup` | `app.py: RagApp.build`, only when the store cannot be opened after the telemetry was built (for example `EMBEDDING_MISMATCH`) | `error_code` |
 | `dispatcher` | the node | `planned_tasks`, `plan_degraded` |
 | `retrieval_agent` (retriever) | one per `Send` task, concurrent, each its own child | `task_id`, `status`, `attempts`, `latency_ms`, `hits`, `top_score`, `error_code` |
 | `aggregate`, `synthesizer` | the nodes | agent counts, `context_chunks`, `deadline_hit`; `status`, `answer_mode`, `citations`, `degraded` |
