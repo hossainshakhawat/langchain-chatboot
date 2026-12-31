@@ -247,10 +247,16 @@ def use_telemetry(telemetry: Telemetry) -> Iterator[Telemetry]:
 
 
 class _Node:
-    __slots__ = ("handle",)
+    """One open span. ``root`` is the trace's root node (itself, for a root); ``errors`` counts the descendants of a
+    root that ended in an error; ``marked`` says the span already has an explicit level."""
 
-    def __init__(self, handle: Any) -> None:
+    __slots__ = ("errors", "handle", "marked", "root")
+
+    def __init__(self, handle: Any, root: _Node | None = None) -> None:
         self.handle = handle
+        self.root: _Node = root or self
+        self.errors = 0
+        self.marked = False
 
 
 _DROPPED = _Node(None)  # the marker for "this subtree is not recorded"
@@ -469,7 +475,7 @@ class GuardedTelemetry:
             self._error()
             self._release(opened=True)
             return _DROPPED, NOOP_SPAN
-        node = _Node(handle)
+        node = _Node(handle, parent.root if parent else None)
         return node, _Span(self, node)
 
     def _release(self, *, opened: bool = False) -> None:
@@ -488,6 +494,9 @@ class GuardedTelemetry:
             if self._pending - self._open == 0:  # nothing was waiting: the clock for "no progress" starts now
                 self._progress_at = self._clock()
             self._open = max(0, self._open - 1)
+        if node is node.root and node.errors and not node.marked:
+            # A span below this root ended in an error but the run itself was not marked: say so on the root.
+            self._set_level(node, "WARNING", "child_error")
         try:
             self._backend.end(node.handle)
         except Exception:  # noqa: BLE001
@@ -533,6 +542,7 @@ class GuardedTelemetry:
             self._backend.update(node.handle, {}, level=level, status_message=message)
         except Exception:  # noqa: BLE001
             self._error()
+        node.marked = True
 
     def _fail(self, node: _Node, exc: BaseException) -> None:
         if node is _DROPPED:
@@ -545,10 +555,15 @@ class GuardedTelemetry:
             attrs = {"error_code": "TIMEOUT"}
         else:
             attrs = {"error_type": type(exc).__name__}
+        code = attrs.get("error_code")
+        text = code if code is not None and is_status_text(code) else "exception"  # a code, or just "an exception"
         try:
-            self._backend.update(node.handle, self._clean(attrs), error=True)
+            self._backend.update(node.handle, self._clean(attrs), error=True, status_message=text)
         except Exception:  # noqa: BLE001
             self._error()
+        node.marked = True
+        if node is not node.root:
+            node.root.errors += 1  # the root reports "a span below me failed" unless it was marked on its own
 
     # ------------------------------------------------------------ lifecycle
 

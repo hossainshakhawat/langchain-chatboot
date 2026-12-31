@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from typing import Any, Generic, Literal, TypeVar
 
 import httpx
+import structlog
 
 from agentic_rag.errors import BudgetExceeded, RagError
 from agentic_rag.observability import current_telemetry
@@ -20,6 +21,7 @@ from agentic_rag.types import AgentResult, ErrorInfo, Usage
 
 T = TypeVar("T")
 
+log = structlog.get_logger("agentic_rag.runtime")
 TRANSIENT_STATUS = frozenset({408, 409, 429, 500, 502, 503, 504})
 TRANSIENT_NAME_SUFFIXES = ("RateLimitError", "APIConnectionError", "APITimeoutError")
 
@@ -237,6 +239,14 @@ async def run_with_policy(
             if not is_transient(exc) or attempts >= max_attempts:
                 break
             delay = min(max_backoff_s, initial_backoff_s * 2 ** (attempts - 1))
+            log.warning(
+                "retry_scheduled",
+                attempt=attempts,
+                max_attempts=max_attempts,
+                error_code=error_info(exc).code,
+                error_type=type(exc).__name__,
+                delay_s=round(delay, 3),
+            )  # never the message: it may hold document text
             await sleep(rng.uniform(0, delay) if jitter else delay)
     assert last is not None
     status: Literal["failed", "timeout"] = "timeout" if isinstance(last, TimeoutError) else "failed"

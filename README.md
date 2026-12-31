@@ -159,6 +159,14 @@ the monitoring client exists (`EMBEDDING_MISMATCH`, an unusable store) leaves on
 errors, `PRIVACY_VIOLATION` including a rejected Langfuse host, an unusable `data_dir`): the privacy guard decides
 whether a monitoring host may be contacted at all, so a refusal by the guard must not open a connection of its own.
 
+**Level and status text.** The root `rag.query` is `WARNING` with the text `extractive_fallback` or `degraded` when the
+result is degraded, and `WARNING` with `child_error` when a span below it failed but the run was not marked otherwise
+(a model call that failed and was then retried successfully); it is `ERROR` with the error code when the query
+raises. A failed span is `ERROR` with its error code as text (`BUDGET_EXCEEDED`, `TIMEOUT`, `CANCELLED`, a `RagError`
+code) or the word `exception` (the class name is in `error_type`). The text is always a code or a lowercase word, never
+a message. Each retry is logged as `retry_scheduled` with the attempt, the error code and class (never the message).
+An honest refusal (`NOT_FOUND`, empty context) is not a warning.
+
 **Failure isolation.** Langfuse down, slow, full or misconfigured never fails or changes a query or an ingest, and
 span creation never waits on the network. Spans are handed to a background exporter; at most `queue_size` are in
 flight and the rest are dropped and counted; export errors are counted and logged once. **Exit is bounded:** a

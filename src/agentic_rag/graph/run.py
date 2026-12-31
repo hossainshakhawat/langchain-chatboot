@@ -92,6 +92,11 @@ async def run_query(
             llm_calls=result.usage.llm_calls,
         )
         span.content(output=lambda: result.answer)
+        # The level and a short text make the run visible in a trace list: ERROR is set by the exception path above.
+        if result.status == "extractive_fallback":
+            span.level("WARNING", "extractive_fallback")
+        elif result.degraded:
+            span.level("WARNING", "degraded")
         return result
 
 

@@ -57,9 +57,9 @@ def test_the_no_op_span_accepts_a_level() -> None:
         assert span.level("WARNING", "degraded") is None
 
 
-def test_an_error_without_a_level_call_still_marks_the_span_as_before() -> None:
+def test_an_exception_marks_the_span_as_an_error_with_a_status_text() -> None:
     tel, backend = tel_and_backend()
     with pytest.raises(ValueError), tel.span("rag.query"):
         raise ValueError("boom")
     root: dict[str, Any] = backend.span("rag.query")
-    assert root["error"] is True and root.get("status_message") is None
+    assert root["error"] is True and root["status_message"] == "exception" and CANARY not in backend.everything()
