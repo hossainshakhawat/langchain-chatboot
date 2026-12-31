@@ -96,6 +96,15 @@ def _numeric(value: str) -> bool:
     return True
 
 
+#: The levels a span may be given besides the default; ``ERROR`` is also what an exception sets.
+SPAN_LEVELS = frozenset({"WARNING", "ERROR"})
+
+
+def is_status_text(value: object) -> bool:
+    """A span's status text is a code (``BUDGET_EXCEEDED``) or an enum (``degraded``): never prose, never content."""
+    return isinstance(value, str) and any(_SHAPES[shape].fullmatch(value) for shape in ("code", "enum"))
+
+
 def is_valid_metadata(key: str, value: object) -> bool:
     """True when ``key`` is an allow-listed metadata field and ``value`` has the shape of that field."""
     return _valid(key, value)
@@ -118,6 +127,8 @@ class SpanHandle(Protocol):
     def set(self, **attrs: Any) -> None: ...
 
     def content(self, *, input: Any = None, output: Any = None) -> None: ...  # noqa: A002
+
+    def level(self, level: str, message: str | None = None) -> None: ...
 
 
 class Telemetry(Protocol):
@@ -148,6 +159,8 @@ class Backend(Protocol):
         input: Any = None,  # noqa: A002
         output: Any = None,
         error: bool = False,
+        level: str | None = None,
+        status_message: str | None = None,
     ) -> None: ...
 
     def end(self, handle: Any) -> None: ...
@@ -170,6 +183,9 @@ class _NoopSpan:
 
     def content(self, *, input: Any = None, output: Any = None) -> None:  # noqa: A002
         return None  # a callable is never evaluated
+
+    def level(self, level: str, message: str | None = None) -> None:
+        return None
 
 
 NOOP_SPAN = _NoopSpan()
@@ -252,6 +268,10 @@ class _Span:
 
     def content(self, *, input: Any = None, output: Any = None) -> None:  # noqa: A002
         self._tel._content(self._node, input, output)
+
+    def level(self, level: str, message: str | None = None) -> None:
+        """Mark the span ``WARNING`` or ``ERROR`` with an optional status text (a code or an enum, never prose)."""
+        self._tel._set_level(self._node, level, message)
 
 
 class _WrittenOff:
@@ -499,6 +519,20 @@ class GuardedTelemetry:
             return
         if parts:
             self._update(node, {}, **parts)
+
+    def _set_level(self, node: _Node, level: str, message: str | None) -> None:
+        if node is _DROPPED or self._closed:
+            return
+        if level not in SPAN_LEVELS:  # nothing but the two levels this code uses ever reaches the backend
+            self._count("redacted_fields")
+            return
+        if message is not None and not is_status_text(message):
+            self._count("redacted_fields")
+            message = None
+        try:
+            self._backend.update(node.handle, {}, level=level, status_message=message)
+        except Exception:  # noqa: BLE001
+            self._error()
 
     def _fail(self, node: _Node, exc: BaseException) -> None:
         if node is _DROPPED:
