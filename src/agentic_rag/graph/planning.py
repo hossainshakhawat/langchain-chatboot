@@ -103,6 +103,11 @@ def strip_invalid_markers(text: str, *, valid: int) -> tuple[str, list[int]]:
     return MARKER.sub(keep, text), sorted(used)
 
 
+def has_substance(text: str) -> bool:
+    """False for an answer that is only citation markers and punctuation: it says nothing."""
+    return any(ch.isalnum() for ch in MARKER.sub("", text))
+
+
 def is_not_found(text: str) -> bool:
     """True when the model refused with the sentinel the prompt asks for (it must come first)."""
     return _NOT_FOUND.match(text.strip()) is not None

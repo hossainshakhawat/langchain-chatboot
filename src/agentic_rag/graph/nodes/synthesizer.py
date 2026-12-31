@@ -10,7 +10,13 @@ from langgraph.runtime import Runtime
 from agentic_rag.errors import RagError, UpstreamModelError
 from agentic_rag.graph.deps import GraphDeps
 from agentic_rag.graph.nodes.dispatcher import content_text
-from agentic_rag.graph.planning import build_citations, is_not_found, render_sources, strip_invalid_markers
+from agentic_rag.graph.planning import (
+    build_citations,
+    has_substance,
+    is_not_found,
+    render_sources,
+    strip_invalid_markers,
+)
 from agentic_rag.graph.prompts import SYSTEM_PROMPTS, USER_SYNTH
 from agentic_rag.graph.state import RagState
 from agentic_rag.observability import current_telemetry
@@ -67,9 +73,11 @@ def make_synthesizer(deps: GraphDeps):
         if is_not_found(text):  # the refusal the prompt asks for: an honest abstention, not a degraded run
             return {**base, "answer": abstain, "citations": [], "status": "insufficient_evidence", "degraded": degraded}
         cleaned, used = strip_invalid_markers(text, valid=len(context))
+        if not has_substance(cleaned):  # empty, or only markers such as "[1]": it says nothing, whatever it cites
+            return {**base, "answer": abstain, "citations": [], "status": "insufficient_evidence", "degraded": True}
         citations = build_citations(context, used)
-        if (not used and cfg.synthesizer.require_citations) or not cleaned:
-            answer = abstain if cfg.synthesizer.on_insufficient == "abstain" or not cleaned else cleaned
+        if not used and cfg.synthesizer.require_citations:
+            answer = abstain if cfg.synthesizer.on_insufficient == "abstain" else cleaned
             return {**base, "answer": answer, "citations": [], "status": "insufficient_evidence", "degraded": True}
         return {**base, "answer": cleaned, "citations": citations, "status": "answered", "degraded": degraded}
 
