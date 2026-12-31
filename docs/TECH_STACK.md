@@ -159,7 +159,7 @@ retrieval: {top_k: 5, filter: {}, filterable_keys: ["source_kind", "loader", "do
 loop: {max_rewrite_rounds: 2, min_relevant_chunks: 2, grader_snippet_chars: 600}   # M1 accepts only max_rewrite_rounds: 0; the rest is [M2.2]
 synthesizer:
   require_citations: true
-  on_insufficient: hedge           # hedge (LLM, partial answer) | abstain (fixed message, no LLM call)
+  on_insufficient: hedge           # hedge | abstain. M1 has no grader: both return the fixed abstain_message and no citations; [M2.2] hedge will run the hedging prompt (LLM, partial answer)
   abstain_message: "I could not find enough information in the indexed documents to answer this."
 vector_store: {provider: chroma, collection: default}     # chroma only; cosine fixed; Chroma telemetry is always off (Telemetry and offline (TECH_STACK.md))
 chunking:

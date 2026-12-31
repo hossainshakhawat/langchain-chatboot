@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import structlog
 from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.runtime import Runtime
 
@@ -21,6 +22,8 @@ from agentic_rag.graph.prompts import SYSTEM_PROMPTS, USER_SYNTH
 from agentic_rag.graph.state import RagState
 from agentic_rag.observability import current_telemetry
 from agentic_rag.runtime import RunContext, guarded_call, run_with_policy
+
+log = structlog.get_logger("agentic_rag.graph")
 
 
 def make_synthesizer(deps: GraphDeps):
@@ -77,8 +80,15 @@ def make_synthesizer(deps: GraphDeps):
             return {**base, "answer": abstain, "citations": [], "status": "insufficient_evidence", "degraded": True}
         citations = build_citations(context, used)
         if not used and cfg.synthesizer.require_citations:
-            answer = abstain if cfg.synthesizer.on_insufficient == "abstain" else cleaned
-            return {**base, "answer": answer, "citations": [], "status": "insufficient_evidence", "degraded": True}
+            # The fixed message under both on_insufficient values: M1 has no grader to hedge for, and the model's own
+            # uncited text (it once repeated an injected instruction) is never returned with insufficient_evidence.
+            log.info(
+                "synthesizer_uncited",
+                request_id=ctx.request_id,
+                policy=cfg.synthesizer.on_insufficient,
+                answer_chars=len(cleaned),
+            )
+            return {**base, "answer": abstain, "citations": [], "status": "insufficient_evidence", "degraded": True}
         return {**base, "answer": cleaned, "citations": citations, "status": "answered", "degraded": degraded}
 
     async def synthesizer(state: RagState, runtime: Runtime[RunContext]) -> dict[str, Any]:
