@@ -4,13 +4,24 @@ from __future__ import annotations
 
 import html
 import re
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
+from urllib.parse import unquote, urlsplit
 
 from agentic_rag.graph.parsing import clean_questions
+from agentic_rag.graph.prompts import NOT_FOUND
 from agentic_rag.graph.state import AgentTask
 from agentic_rag.types import AgentResult, Citation, RetrievedChunk
 
 MARKER = re.compile(r" ?\[(\d{1,3})\]")
+_NOT_FOUND = re.compile(rf"\W*{NOT_FOUND}(?:\W|\[\d{{1,3}}\])*", re.IGNORECASE)
+# What a small model copies out of the prompt: the <source ...> / </source> / <sources> tags, the same header in square
+# brackets and file URLs (the paths of the given sources are removed in clean_answer). Bounded repeats keep hostile
+# input linear; the whitespace after the optional slash sits inside its group, so the spaces around it can only be
+# split one way.
+_SOURCE_TAG = re.compile(
+    r"<\s*(?:/\s*)?sources?\b[^>]{0,500}>|\[\s*(?:/\s*)?sources?\b[^\]]{0,500}\]", re.IGNORECASE
+)
+_FILE_URL = re.compile(r"file://[^\s)>\]\"']*", re.IGNORECASE)
 
 
 def normalize_plan(
@@ -99,6 +110,62 @@ def strip_invalid_markers(text: str, *, valid: int) -> tuple[str, list[int]]:
         return ""
 
     return MARKER.sub(keep, text), sorted(used)
+
+
+def _source_paths(sources: Iterable[str]) -> list[str]:
+    """Local paths named by the given source URIs, decoded and as written, longest first.
+
+    A ``file://`` URI gives its path; so does a bare absolute path. Anything else (a dataset row, a title, a document
+    id) names no local file.
+    """
+    paths: set[str] = set()
+    for uri in sources:
+        if uri[:7].lower() == "file://":
+            try:
+                raw = urlsplit(uri).path
+            except ValueError:
+                continue
+        elif uri.startswith("/"):
+            raw = uri
+        else:
+            continue
+        paths.update(form for form in (raw, unquote(raw)) if len(form) > 1)
+    return sorted(paths, key=len, reverse=True)
+
+
+def clean_answer(text: str, sources: Iterable[str] = ()) -> str:
+    """Remove what the model copied out of the prompt: source tags, ``file://`` URLs and the paths of ``sources``.
+
+    ``sources`` are the URIs of the chunks the model was given. Only those paths are removed, so a URL route such as
+    ``GET /v1/orders`` or a path the model was not shown stays. Paths belong in the structured ``citations`` field,
+    not in the prose (privacy). Text without any of them comes back unchanged; otherwise the blanks the removal
+    leaves are collapsed.
+    """
+    cleaned = _FILE_URL.sub("", _SOURCE_TAG.sub("", text))
+    paths = _source_paths(sources)
+    if paths:
+        # Not inside a longer path, a name or a file extension; a full stop that ends the sentence may follow.
+        alternatives = "|".join(re.escape(path) for path in paths)
+        cleaned = re.sub(rf"(?<![\w.\-~+@%/])(?:{alternatives})(?![\w\-/]|\.\w)", "", cleaned)
+    if cleaned == text:
+        return text
+    cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
+    cleaned = re.sub(r"[ \t]+\n", "\n", cleaned)
+    return re.sub(r"\n{3,}", "\n\n", cleaned).strip()
+
+
+def has_substance(text: str) -> bool:
+    """False for an answer that is only citation markers and punctuation: it says nothing."""
+    return any(ch.isalnum() for ch in MARKER.sub("", text))
+
+
+def is_not_found(text: str) -> bool:
+    """True when the whole reply is the refusal sentinel the prompt asks for.
+
+    Punctuation, emphasis and trailing ``[n]`` markers around it are allowed; any other word makes it an answer (a
+    sentence that merely starts with ``NOT_FOUND`` is one). Call it on text the copied wrappers were stripped from.
+    """
+    return _NOT_FOUND.fullmatch(text.strip()) is not None
 
 
 def citation_for(n: int, chunk: RetrievedChunk, snippet_chars: int = 300) -> Citation:

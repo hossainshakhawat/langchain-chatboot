@@ -35,12 +35,12 @@ flowchart TD
 | `aggregate` | `context`, `all_agents_failed`, `degraded` | 0 | Rules in [Behaviour rules](#behaviour-rules) |
 | `grader` [M2.2] | `grade`, `evidence_sufficient`, `stop_rewrite` | 1, or 0 below `min_relevant_chunks` | Sees numbered snippets, never chunk IDs |
 | `rewriter` [M2.2] | `plan`, `round+1`, history | 1 | Code drops sub-questions already asked; nothing left → `synthesizer` |
-| `synthesizer` | `answer`, `citations`, `status`, `rounds`, `soft_deadline_hit`, `answer_mode` | 1, or 0 with `on_insufficient: abstain` | Numbered-source prompt; code validates `[n]` markers and drops invalid ones; raises `UpstreamModelError` on failure ([Deadlines](#deadlines)). A small model that ignores the citation format yields `insufficient_evidence` under `require_citations` (RK12) |
+| `synthesizer` | `answer`, `citations`, `status`, `rounds`, `soft_deadline_hit`, `answer_mode` | 1, or 0 with an empty context | Numbered-source prompt: the sources sit in one `<sources>` data block (chunk text and the question are both escaped, so neither can close it or forge a second block), the system prompt states the instruction hierarchy and a short reminder follows the sources; code validates `[n]` markers and drops invalid ones, and strips `<source>` tags, `file://` URLs and the local paths of the sources it was given that the model copied into its answer (best effort; a URL route or a path it was not shown stays; paths stay in the structured `citations`, and the extractive fallback prints each excerpt's source URI by design); raises `UpstreamModelError` on failure ([Deadlines](#deadlines)). A small model that ignores the citation format yields `insufficient_evidence` under `require_citations` (RK12) |
 
 ### Behaviour rules
 
 - **Ranking.** Dedupe by `chunk_id` keeping the best score; pick round-robin across sub-questions (each in score order) up to `max_context_chunks` and `max_context_tokens`, so none starves; final order score descending, then `chunk_id`.
-- **Insufficient evidence.** `status=insufficient_evidence`. `on_insufficient: hedge` (default) runs the synthesizer with a hedging prompt; `abstain` returns `abstain_message` with no LLM call; an empty context always abstains. `require_citations: true` turns an answer with no valid `[n]` marker into `insufficient_evidence`.
+- **Insufficient evidence.** `status=insufficient_evidence`. `on_insufficient: hedge` (default) and `abstain` behave the same in M1, which has no grader: every `insufficient_evidence` result carries `abstain_message` and no citations, never the model's own text (the hedging prompt is declared and unused until M2.2 gives `hedge` a meaning); an empty context abstains with no model call. `require_citations: true` turns an answer with no valid `[n]` marker into `insufficient_evidence`. **An answer that is only citation markers and punctuation (`[1]`, `[1] [2]`) says nothing:** it becomes `insufficient_evidence` with the fixed abstain message and `degraded=true`, whatever `require_citations` is. **The model refuses with `NOT_FOUND`:** the synthesizer prompt asks for the single word `NOT_FOUND` when the sources do not state the answer to this exact question; code maps a reply that is only that word to `insufficient_evidence` with the fixed abstain message (punctuation, emphasis and trailing `[n]` markers around it are allowed, and copied `<source>` tags are stripped first; a sentence that merely starts with `NOT_FOUND` is an answer; `degraded` unchanged: an honest refusal is not a failure). This only helps when the model complies, and it cannot catch a near-miss (a value from a similar passage about another subject): that needs the M2.2 grader.
 - **`max_rewrite_rounds = 0` (the only M1 value):** the graph is built without grader and rewriter; `evidence_sufficient` is `null`.
 - **Degraded flags and fallbacks:** see [Degraded modes](#degraded-modes); `degraded=true` whenever any agent ended `failed`, `timeout` or `skipped`, or any fallback fired.
 
@@ -88,7 +88,7 @@ Fields without a reducer are overwritten; `operator.add` appends; parallel updat
 ```python
 # runtime.py
 async def guarded_call(tracker, gates: Gates | None, role: str, fn, *, timeout_s: float | None, est_tokens: int = 0) -> T:
-    tracker.check_budget()                                   # cheap early exit
+    tracker.check_budget()                                   # cheap early exit: used >= max leaves no budget to start a call
     async with (gates.llm if gates else nullcontext()):      # M1: gates is None. M2: the permit wait is NOT covered by timeout_s
         tracker.check_budget()                               # re-check after the permit
         async with asyncio.timeout(timeout_s): result = await fn()     # TimeoutError is transient
@@ -142,12 +142,12 @@ Small local models return malformed output more often (RK12). The **dispatcher**
 | Situation | Behaviour | Visible as |
 |---|---|---|
 | Dispatcher error or unparseable plan | tolerant parse, then one task with the original question | `degraded` |
-| An agent fails, times out or is skipped | siblings are kept | `degraded`, `agent_results[].status` |
+| An agent fails, times out or is skipped | siblings are kept | `degraded`, `agent_results[].status` (a timed-out step has `error.code=UPSTREAM_MODEL_ERROR`; only its span says `TIMEOUT`, see [Telemetry](#telemetry-optional-monitoring)) |
 | Every agent failed | `ALL_AGENTS_FAILED` (`REQUEST_TIMEOUT` when the soft deadline skipped them all) | error |
 | Soft deadline passed | unstarted agents `skipped`; synthesize from what was collected | `degraded`, `soft_deadline_hit`, `deadline_hit=soft` |
-| Hard deadline, synthesizer failure, or `BudgetExceeded` in the synthesizer, with chunks | extractive fallback, no model call | `status=extractive_fallback`, `answer_mode=extractive`, `deadline_hit` |
+| Hard deadline, synthesizer failure, or `BudgetExceeded` in the synthesizer (before its call, because the budget was already spent (used >= max), or because its own call used more than the maximum (used > max; exactly the maximum keeps the answer)), with chunks | extractive fallback, no model call | `status=extractive_fallback`, `answer_mode=extractive`, `deadline_hit` |
 | Same, with no chunks, or `extractive_fallback: false` | the original error | error |
-| Insufficient evidence | `hedge` (hedging prompt) or `abstain` (fixed message, no model call) | `status=insufficient_evidence` |
+| Insufficient evidence | M1: always the fixed `abstain_message` (no model text, no citations); [M2.2] `hedge` runs the hedging prompt | `status=insufficient_evidence` |
 | [M2.2] Grader or rewriter error | treat as sufficient, or go to the synthesizer | `degraded` |
 
 Slow local models reach the soft and hard deadlines more often, so the extractive fallback matters more than it would with a hosted model (RK10).
@@ -158,14 +158,15 @@ The graph, the nodes and `guarded_call` report to a `Telemetry` facade (`observa
 
 | Span | Where | Fields set |
 |---|---|---|
-| `rag.query` | `graph/run.py: run_query` (root) | `request_id`, `question_chars`; at the end `status`, `answer_mode`, `degraded`, `deadline_hit`, `rounds`, `citations`, `answer_chars`, token and call totals; on failure `error_code` |
+| `rag.query` | `graph/run.py: run_query` (root); a request refused before the graph (`app.py: RagApp.query`) opens the same root with only `request_id`, `question_chars` and `error_code` | `request_id`, `question_chars`; at the end `status`, `answer_mode`, `degraded`, `deadline_hit`, `rounds`, `citations`, `answer_chars`, token and call totals; on failure `error_code` |
+| `rag.startup` | `app.py: RagApp.build`, only when the store cannot be opened after the telemetry was built (for example `EMBEDDING_MISMATCH`) | `error_code` |
 | `dispatcher` | the node | `planned_tasks`, `plan_degraded` |
-| `retrieval_agent` (retriever) | one per `Send` task, concurrent, each its own child | `task_id`, `status`, `attempts`, `latency_ms`, `hits`, `top_score`, `error_code` |
+| `retrieval_agent` (retriever) | one per `Send` task, concurrent, each its own child | `task_id`, `status`, `attempts`, `latency_ms`, `hits`, `top_score`, `error_code`; a `failed` or `timeout` agent is also level `ERROR` with its code as text. **The span's code is not always the task result's code:** for a timed-out step (embed or search) the span's `error_code` is `TIMEOUT` (as on its `embed` child), while the `AgentResult.error.code`, the `agent_finished` log line and the `error_codes` in the `ALL_AGENTS_FAILED` details keep the classified public code `UPSTREAM_MODEL_ERROR`, which does not change; correlate them by `status=timeout` and `task_id` (the log line carries the same `task_id` and `status`). Other failures show the classified code (`AGENT_CRASH`) on the span and everywhere else, and the child then shows the exception class as `error_type`; an agent stopped by the budget has `status=failed`, `error_code=BUDGET_EXCEEDED` |
 | `aggregate`, `synthesizer` | the nodes | agent counts, `context_chunks`, `deadline_hit`; `status`, `answer_mode`, `citations`, `degraded` |
 | `llm.dispatcher`, `llm.synthesizer`, `embed` | `runtime.guarded_call`, once per attempt, so a retry is a second span | `role`, `model`, `provider`, `timeout_s`, tokens (`tokens_estimated` when the server reported none); `error_code` is `BUDGET_EXCEEDED`, `TIMEOUT`, `CANCELLED` or the exception class |
-| `rag.ingest` | `RagApp.ingest` | document and chunk counts, `failures`, `failures_<CODE>`, `reset` |
+| `rag.ingest` | `RagApp.ingest` | `request_id` (also in the report and on every log line of the run), document and chunk counts, `failures`, `failures_<CODE>`, `reset`; level `WARNING` with the text `documents_failed` when any document failed (exit code 3) |
 
-A span records an exception's **code or class name, never its message** (messages can hold text), and re-raises it unchanged; cancellation (the hard deadline) closes every open span with `CANCELLED`. The usage numbers on the spans come from the same `UsageTracker.record` that feeds `QueryResult.usage`, so the two always agree. Failures of the monitoring itself never reach the request: they are counted (`GET /health`, `observability`) and the request result is identical with monitoring off, on or broken (tests in [PROCESS](PROCESS.md#observability-testing-rules)). `RagApp.close()` flushes with a timeout; the CLI calls it after `query` and `ingest`.
+A span records an exception's **code or class name, never its message** (messages can hold text), sets its level to `ERROR` with the code (or `exception`) as a short status text, and re-raises it unchanged; the root `rag.query` is `WARNING` with `extractive_fallback`, `degraded` or `child_error` when the run is degraded or a descendant failed; cancellation (the hard deadline) closes every open span with `CANCELLED`. The usage numbers on the spans come from the same `UsageTracker.record` that feeds `QueryResult.usage`, so the two always agree. Failures of the monitoring itself never reach the request: they are counted (`GET /health`, `observability`) and the request result is identical with monitoring off, on or broken (tests in [PROCESS](PROCESS.md#observability-testing-rules)). `RagApp.close()` flushes with a timeout; the CLI calls it after `query` and `ingest`.
 
 ## Agent-level tests
 

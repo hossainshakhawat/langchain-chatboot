@@ -38,10 +38,17 @@ class FakeBackend:
         input: Any = None,  # noqa: A002
         output: Any = None,
         error: bool = False,
+        level: str | None = None,
+        status_message: str | None = None,
     ) -> None:
         if "update" in self.fail:
             raise RuntimeError("update failed")
-        self.updates.append({"handle": handle, "attrs": dict(attrs), "input": input, "output": output, "error": error})
+        self.updates.append(
+            {
+                "handle": handle, "attrs": dict(attrs), "input": input, "output": output, "error": error,
+                "level": level, "status_message": status_message,
+            }
+        )  # fmt: skip
 
     def end(self, handle: Any) -> None:
         if "end" in self.fail:
@@ -80,10 +87,12 @@ class FakeBackend:
         attrs = dict(start["attrs"])
         error = False
         content: dict[str, Any] = {}
+        extra: dict[str, Any] = {}
         for update in self.updates:
             if update["handle"] is start["handle"]:
                 attrs.update(update["attrs"])
                 error = error or update["error"]
                 content.update({k: update[k] for k in ("input", "output") if update[k] is not None})
+                extra.update({k: update[k] for k in ("level", "status_message") if update[k] is not None})
         parent = next((s["name"] for s in self.starts if s["handle"] is start["parent"]), None)
-        return {"name": start["name"], "kind": start["kind"], "parent": parent, "attrs": attrs, "error": error, **content}
+        return {"name": start["name"], "kind": start["kind"], "parent": parent, "attrs": attrs, "error": error, **content, **extra}

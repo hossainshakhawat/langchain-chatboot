@@ -31,7 +31,7 @@ from typing import Any, Literal, Protocol
 
 import structlog
 
-from agentic_rag.errors import RagError
+from agentic_rag.errors import ERROR_CODES, RagError
 
 log = structlog.get_logger("agentic_rag.observability")
 
@@ -82,7 +82,33 @@ def _valid(key: str, value: object) -> bool:
         return _is_count(value)
     if shape == "number":
         return not isinstance(value, bool) and isinstance(value, int | float) and math.isfinite(value) and value >= 0
-    return isinstance(value, str) and _SHAPES[shape].match(value) is not None
+    if not isinstance(value, str) or _SHAPES[shape].match(value) is None:
+        return False
+    return not (shape == "id" and _numeric(value))
+
+
+def _numeric(value: str) -> bool:
+    """True when a monitoring server that decodes string values as JSON would read ``value`` as a number."""
+    try:
+        float(value)
+    except ValueError:
+        return False
+    return True
+
+
+#: The levels a span may be given besides the default; ``ERROR`` is also what an exception sets.
+SPAN_LEVELS = frozenset({"WARNING", "ERROR"})
+
+#: The status strings this code sets besides an error code: the whole list a span's status text can come from.
+STATUS_TEXTS = frozenset({"degraded", "extractive_fallback", "documents_failed", "child_error", "exception"})
+
+
+def is_status_text(value: object) -> bool:
+    """A span's status text is a known error code (``BUDGET_EXCEEDED``) or a known status string (``degraded``).
+
+    Never prose, never content: a value that merely has the shape of a code or a lowercase word is not enough.
+    """
+    return isinstance(value, str) and (value in STATUS_TEXTS or value in ERROR_CODES)
 
 
 def is_valid_metadata(key: str, value: object) -> bool:
@@ -107,6 +133,8 @@ class SpanHandle(Protocol):
     def set(self, **attrs: Any) -> None: ...
 
     def content(self, *, input: Any = None, output: Any = None) -> None: ...  # noqa: A002
+
+    def level(self, level: str, message: str | None = None) -> None: ...
 
 
 class Telemetry(Protocol):
@@ -137,6 +165,8 @@ class Backend(Protocol):
         input: Any = None,  # noqa: A002
         output: Any = None,
         error: bool = False,
+        level: str | None = None,
+        status_message: str | None = None,
     ) -> None: ...
 
     def end(self, handle: Any) -> None: ...
@@ -159,6 +189,9 @@ class _NoopSpan:
 
     def content(self, *, input: Any = None, output: Any = None) -> None:  # noqa: A002
         return None  # a callable is never evaluated
+
+    def level(self, level: str, message: str | None = None) -> None:
+        return None
 
 
 NOOP_SPAN = _NoopSpan()
@@ -220,10 +253,16 @@ def use_telemetry(telemetry: Telemetry) -> Iterator[Telemetry]:
 
 
 class _Node:
-    __slots__ = ("handle",)
+    """One open span. ``root`` is the trace's root node (itself, for a root); ``errors`` counts the descendants of a
+    root that ended in an error; ``marked`` says the span already has an explicit level."""
 
-    def __init__(self, handle: Any) -> None:
+    __slots__ = ("errors", "handle", "marked", "root")
+
+    def __init__(self, handle: Any, root: _Node | None = None) -> None:
         self.handle = handle
+        self.root: _Node = root or self
+        self.errors = 0
+        self.marked = False
 
 
 _DROPPED = _Node(None)  # the marker for "this subtree is not recorded"
@@ -241,6 +280,10 @@ class _Span:
 
     def content(self, *, input: Any = None, output: Any = None) -> None:  # noqa: A002
         self._tel._content(self._node, input, output)
+
+    def level(self, level: str, message: str | None = None) -> None:
+        """Mark the span ``WARNING`` or ``ERROR`` with an optional status text (a code or an enum, never prose)."""
+        self._tel._set_level(self._node, level, message)
 
 
 class _WrittenOff:
@@ -438,7 +481,7 @@ class GuardedTelemetry:
             self._error()
             self._release(opened=True)
             return _DROPPED, NOOP_SPAN
-        node = _Node(handle)
+        node = _Node(handle, parent.root if parent else None)
         return node, _Span(self, node)
 
     def _release(self, *, opened: bool = False) -> None:
@@ -457,6 +500,9 @@ class GuardedTelemetry:
             if self._pending - self._open == 0:  # nothing was waiting: the clock for "no progress" starts now
                 self._progress_at = self._clock()
             self._open = max(0, self._open - 1)
+        if node is node.root and node.errors and not node.marked:
+            # A span below this root ended in an error but the run itself was not marked: say so on the root.
+            self._set_level(node, "WARNING", "child_error")
         try:
             self._backend.end(node.handle)
         except Exception:  # noqa: BLE001
@@ -489,6 +535,21 @@ class GuardedTelemetry:
         if parts:
             self._update(node, {}, **parts)
 
+    def _set_level(self, node: _Node, level: str, message: str | None) -> None:
+        if node is _DROPPED or self._closed:
+            return
+        if level not in SPAN_LEVELS:  # nothing but the two levels this code uses ever reaches the backend
+            self._count("redacted_fields")
+            return
+        if message is not None and not is_status_text(message):
+            self._count("redacted_fields")
+            message = None
+        try:
+            self._backend.update(node.handle, {}, level=level, status_message=message)
+        except Exception:  # noqa: BLE001
+            self._error()
+        node.marked = True
+
     def _fail(self, node: _Node, exc: BaseException) -> None:
         if node is _DROPPED:
             return
@@ -500,10 +561,15 @@ class GuardedTelemetry:
             attrs = {"error_code": "TIMEOUT"}
         else:
             attrs = {"error_type": type(exc).__name__}
+        code = attrs.get("error_code")
+        text = code if code is not None and is_status_text(code) else "exception"  # a code, or just "an exception"
         try:
-            self._backend.update(node.handle, self._clean(attrs), error=True)
+            self._backend.update(node.handle, self._clean(attrs), error=True, status_message=text)
         except Exception:  # noqa: BLE001
             self._error()
+        node.marked = True
+        if node is not node.root:
+            node.root.errors += 1  # the root reports "a span below me failed" unless it was marked on its own
 
     # ------------------------------------------------------------ lifecycle
 

@@ -36,6 +36,30 @@ def test_json_logs_have_the_contract_fields(capsys: pytest.CaptureFixture[str]) 
     assert "ts" in record
 
 
+def test_only_the_request_id_is_taken_from_the_bound_context(capsys: pytest.CaptureFixture[str]) -> None:
+    """Review: every bound field was merged, so a document_text bound by the caller reached each log line."""
+    configure_logging(level="INFO", fmt="json")
+    with structlog.contextvars.bound_contextvars(request_id="run-1", document_text="CANARY-TEXT", user="anna"):
+        structlog.get_logger().info("ingest_started")
+    out = capsys.readouterr().out
+    record = json.loads(out.strip().splitlines()[-1])
+    assert record["request_id"] == "run-1"
+    assert "document_text" not in record and "user" not in record and "CANARY-TEXT" not in out
+
+
+def test_an_explicit_request_id_wins_over_the_bound_one(capsys: pytest.CaptureFixture[str]) -> None:
+    configure_logging(level="INFO", fmt="json")
+    with structlog.contextvars.bound_contextvars(request_id="bound"):
+        structlog.get_logger().info("query_started", request_id="explicit")
+    assert json.loads(capsys.readouterr().out.strip().splitlines()[-1])["request_id"] == "explicit"
+
+
+def test_a_line_with_no_bound_request_id_gets_none(capsys: pytest.CaptureFixture[str]) -> None:
+    configure_logging(level="INFO", fmt="json")
+    structlog.get_logger().info("anything")
+    assert "request_id" not in json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+
+
 def test_level_filters_debug(capsys: pytest.CaptureFixture[str]) -> None:
     configure_logging(level="INFO", fmt="json")
     structlog.get_logger().debug("hidden")

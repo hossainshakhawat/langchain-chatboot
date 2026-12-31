@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import time
-import uuid
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
@@ -25,13 +24,25 @@ from agentic_rag.ingestion.security import ensure_data_dir
 from agentic_rag.llm import build_chat_models, build_embeddings
 from agentic_rag.observability import NOOP, Telemetry, use_telemetry
 from agentic_rag.observability.factory import build_telemetry
-from agentic_rag.runtime import UsageTracker
+from agentic_rag.runtime import UsageTracker, new_request_id
 from agentic_rag.store.base import ChunkStore
 from agentic_rag.store.chroma import ChromaChunkStore
 from agentic_rag.types import ChunkingOverrides, IngestReport, QueryResult, Scalar
 
 log = structlog.get_logger("agentic_rag.app")
 MAX_TOP_K = 100
+
+
+def _trace_startup_failure(telemetry: Telemetry, error: RagError, *, owned: bool) -> None:
+    """One root span with the error code (nothing else), then end the telemetry if this call built it."""
+    log.warning("startup_failed", error_code=error.code)
+    try:
+        with telemetry.span("rag.startup"):
+            raise error  # the span records the code and the error level
+    except RagError:
+        pass
+    if owned:
+        telemetry.shutdown()
 
 
 class RagApp:
@@ -76,24 +87,33 @@ class RagApp:
         for warning in validate_runtime(cfg):
             log.warning("startup_check", message=warning)
         data_dir = ensure_data_dir(cfg.app.data_dir)
+        owned = telemetry is None
         if telemetry is None:
             telemetry = build_telemetry(cfg)  # the shared no-op unless observability.langfuse.enabled
-        if store is None:
-            store = ChromaChunkStore(
-                data_dir / "chroma",
-                cfg.vector_store.collection,
-                embedding_model=cfg.models.embeddings.model,
-                verify=not allow_mismatch,
+        try:
+            if store is None:
+                store = ChromaChunkStore(
+                    data_dir / "chroma",
+                    cfg.vector_store.collection,
+                    embedding_model=cfg.models.embeddings.model,
+                    verify=not allow_mismatch,
+                )
+            return cls(
+                cfg,
+                store,
+                default_registry(cfg.ingest),
+                embeddings=embeddings,
+                chat_models=chat_models,
+                load_dataset_fn=load_dataset_fn,
+                telemetry=telemetry,
             )
-        return cls(
-            cfg,
-            store,
-            default_registry(cfg.ingest),
-            embeddings=embeddings,
-            chat_models=chat_models,
-            load_dataset_fn=load_dataset_fn,
-            telemetry=telemetry,
-        )
+        except RagError as error:
+            # Everything above ran before any telemetry existed, so it leaves no trace by design: the privacy guard
+            # decides whether a monitoring host may be contacted at all. From here on a refusal (EMBEDDING_MISMATCH,
+            # an unusable store) is one root span with its code, and the telemetry this call built is flushed,
+            # because the caller never gets an app to close.
+            _trace_startup_failure(telemetry, error, owned=owned)
+            raise
 
     def close(self) -> None:
         """Flush and stop monitoring (bounded by ``observability.langfuse.flush_timeout_s``); never raises."""
@@ -129,9 +149,17 @@ class RagApp:
             self.usage,
             load_dataset_fn=self.load_dataset_fn,
         )
-        # One trace per ingest run, counts only: no file names, paths, dataset ids or document text.
-        with use_telemetry(self.telemetry), self.telemetry.span("rag.ingest", request_id=uuid.uuid4().hex[:12]) as span:
+        # One trace per ingest run, counts only: no file names, paths, dataset ids or document text. The run's id is
+        # bound to every log line of the run, goes into the report (CLI and HTTP output) and is the trace's id.
+        request_id = new_request_id()
+        with (
+            use_telemetry(self.telemetry),
+            structlog.contextvars.bound_contextvars(request_id=request_id),
+            self.telemetry.span("rag.ingest", request_id=request_id) as span,
+        ):
+            log.info("ingest_started", reset=reset)
             report = await pipeline.ingest(sources, run_chunking=chunking, reset=reset, on_progress=on_progress)
+            report.request_id = request_id
             span.set(
                 documents_seen=report.documents_seen,
                 documents_ingested=report.documents_ingested,
@@ -142,6 +170,8 @@ class RagApp:
                 reset=reset,
                 **{f"failures_{code}": n for code, n in Counter(f.error.code for f in report.failures).items()},
             )
+            if report.failures:
+                span.level("WARNING", "documents_failed")  # a partly failed run (exit code 3) is not a green trace
             return report
 
     @staticmethod
@@ -184,21 +214,30 @@ class RagApp:
         model_overrides: Mapping[str, Mapping[str, Any]] | None = None,
         include_trace: bool = False,
     ) -> QueryResult:
-        self._validate_query(question, max_agents, top_k, filters)
-        # Overrides are built (and guarded) before anything runs; injected models are trusted as they are.
-        chat_models = build_chat_models(self.cfg, model_overrides) if model_overrides else self.chat_models
-        deps = GraphDeps(
-            cfg=self.cfg,
-            store=self.store,
-            embeddings=self.embeddings,
-            chat_models=chat_models,
-            clock=self.clock,
-        )
+        request_id = new_request_id()
+        try:
+            self._validate_query(question, max_agents, top_k, filters)
+            # Overrides are built (and guarded) before anything runs; injected models are trusted as they are.
+            chat_models = build_chat_models(self.cfg, model_overrides) if model_overrides else self.chat_models
+            deps = GraphDeps(
+                cfg=self.cfg,
+                store=self.store,
+                embeddings=self.embeddings,
+                chat_models=chat_models,
+                clock=self.clock,
+            )
+        except RagError as error:
+            # A request that never reached the graph still leaves one root span: the id, the question length and the
+            # error code, nothing else (no question text, no message).
+            log.warning("query_rejected", request_id=request_id, error_code=error.code)
+            with self.telemetry.span("rag.query", request_id=request_id, question_chars=len(question)):
+                raise
         with use_telemetry(self.telemetry):
             return await run_query(
                 build_graph(deps),
                 deps,
                 question,
+                request_id=request_id,
                 filters=dict(filters) if filters else None,
                 top_k=top_k,
                 max_agents=max_agents,

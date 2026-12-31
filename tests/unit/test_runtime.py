@@ -7,6 +7,7 @@ import random
 
 import httpx
 import pytest
+import structlog.testing
 from langchain_core.messages import AIMessage
 
 from agentic_rag.errors import BudgetExceeded, RagError
@@ -88,6 +89,21 @@ def test_budget_exceeded_raises_before_next_call() -> None:
     with pytest.raises(BudgetExceeded) as info:
         tracker.check_budget()
     assert info.value.code == "BUDGET_EXCEEDED"
+
+
+def test_the_maximum_is_inclusive_after_a_call_and_spent_before_the_next_one() -> None:
+    """Used == max: no budget left to start another call, but the call that reached it did not overrun."""
+    tracker = UsageTracker(max_tokens=10)
+    tracker.record("synthesizer", [[0.0]], est_tokens=10)
+    assert tracker.total_tokens() == 10
+    tracker.check_overrun()  # exactly the maximum is not an overrun
+    with pytest.raises(BudgetExceeded):
+        tracker.check_budget()  # but nothing is left for another call
+    tracker.record("synthesizer", [[0.0]], est_tokens=1)
+    with pytest.raises(BudgetExceeded) as info:
+        tracker.check_overrun()  # 11 > 10
+    assert info.value.code == "BUDGET_EXCEEDED"
+    assert info.value.details == {"max_tokens_per_request": 10, "used": 11}
 
 
 async def test_guarded_call_checks_budget_before_calling() -> None:
@@ -243,6 +259,17 @@ async def test_retry_then_success_with_exponential_backoff() -> None:
     assert isinstance(outcome, PolicyOutcome)
     assert (outcome.status, outcome.value, outcome.attempts) == ("ok", "done", 3)
     assert sleeper.delays == [0.5, 1.0]
+
+
+async def test_a_retry_log_carries_the_request_id_it_is_given_and_none_otherwise() -> None:
+    async def fn() -> str:
+        raise StatusError(503)
+
+    with structlog.testing.capture_logs() as logs:
+        await run_with_policy(fn, **policy(Sleeper(), max_attempts=2), request_id="abc123")  # type: ignore[arg-type]
+        await run_with_policy(fn, **policy(Sleeper(), max_attempts=2))  # type: ignore[arg-type]
+    first, second = [entry for entry in logs if entry["event"] == "retry_scheduled"]
+    assert first["request_id"] == "abc123" and "request_id" not in second
 
 
 async def test_backoff_is_capped() -> None:

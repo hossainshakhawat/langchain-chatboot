@@ -41,7 +41,7 @@ from opentelemetry.sdk.trace.export import SpanExporter, SpanExportResult
 from opentelemetry.sdk.trace.sampling import ALWAYS_ON
 
 from agentic_rag.config.schema import LangfuseConfig
-from agentic_rag.observability.telemetry import is_valid_metadata
+from agentic_rag.observability.telemetry import is_status_text, is_valid_metadata
 
 log = structlog.get_logger("agentic_rag.observability.langfuse")
 
@@ -61,6 +61,7 @@ _STRUCTURAL = frozenset(
         f"{_OBSERVATION}level",
         f"{_OBSERVATION}model.name",
         f"{_OBSERVATION}usage_details",
+        f"{_OBSERVATION}status_message",
     }
 )
 _CONTENT = frozenset({f"{_OBSERVATION}input", f"{_OBSERVATION}output", "langfuse.trace.input", "langfuse.trace.output"})
@@ -93,6 +94,8 @@ def _valid_structural(key: str, value: Any) -> bool:
         return _valid_usage(value)
     if key == f"{_OBSERVATION}level":
         return isinstance(value, str) and value in _LEVELS
+    if key == f"{_OBSERVATION}status_message":
+        return is_status_text(value)
     return isinstance(value, str) and value in _TYPES  # f"{_OBSERVATION}type"
 
 
@@ -231,10 +234,16 @@ class LangfuseBackend:
         input: Any = None,  # noqa: A002
         output: Any = None,
         error: bool = False,
+        level: str | None = None,
+        status_message: str | None = None,
     ) -> None:
         metadata, extra = _split(attrs, handle.kind)
         if error:
             extra["level"] = "ERROR"
+        elif level is not None:
+            extra["level"] = level
+        if status_message is not None:
+            extra["status_message"] = status_message
         if self._capture:
             if input is not None:
                 extra["input"] = input

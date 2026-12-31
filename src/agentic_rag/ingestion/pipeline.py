@@ -22,7 +22,12 @@ from agentic_rag.errors import BudgetExceeded, RagError
 from agentic_rag.ingestion.loaders.base import DocumentLoader, LoaderLimits, RawDocument, Source
 from agentic_rag.ingestion.loaders.hf_dataset import HuggingFaceDatasetLoader
 from agentic_rag.ingestion.registry import LoaderRegistry
-from agentic_rag.ingestion.security import check_no_overlap, discover_files, resolve_under_roots
+from agentic_rag.ingestion.security import (
+    check_no_overlap,
+    discover_files,
+    escaping_link,
+    resolve_under_roots,
+)
 from agentic_rag.ingestion.splitting import split_document
 from agentic_rag.runtime import UsageTracker, error_info, guarded_call, run_with_policy
 from agentic_rag.store.base import ChunkStore
@@ -136,6 +141,11 @@ class IngestionPipeline:
                 )
             else:
                 trusted = source.trusted_root.resolve()
+                escape = escaping_link(source.path, trusted)
+                if escape is not None:  # a per-document failure, like the same link met inside a directory
+                    check_no_overlap(Path(source.path).resolve(), data_dir)  # still a rejected input, before any reset
+                    failures.append(escape)
+                    continue
                 resolved = resolve_under_roots(source.path, [trusted])
             check_no_overlap(resolved, data_dir)
             files, problems = discover_files(resolved, self.cfg.ingest, trusted_root=trusted)

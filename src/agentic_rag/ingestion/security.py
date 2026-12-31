@@ -80,6 +80,23 @@ def resolve_under_roots(path: Path, roots: Iterable[Path]) -> Path:
     raise _not_allowed("outside allowed roots", Path(path))
 
 
+def escaping_link(path: Path, trusted_root: Path) -> RagError | None:
+    """A typed file that is a symlink pointing outside ``trusted_root``: the same failure a directory walk reports.
+
+    Without this a named link was judged by where it points (its target's directory became the root), so the same
+    link gave ``UNSUPPORTED_FORMAT`` or was read when typed alone, and ``PATH_NOT_ALLOWED`` inside a directory.
+    """
+    try:
+        if not Path(path).is_symlink():
+            return None
+        target = Path(path).resolve(strict=True)
+    except (OSError, RuntimeError, ValueError):
+        return None  # a broken or looping link: the normal resolution reports it
+    if target.is_dir() or _under(target, Path(trusted_root).resolve()):
+        return None  # a typed directory link is followed, as before
+    return _not_allowed("symlink escapes root", Path(path))
+
+
 def check_no_overlap(source_root: Path, data_dir: Path) -> None:
     """Symmetric rule: a source containing ``data_dir`` or sitting inside it is rejected."""
     source, data = Path(source_root).resolve(), Path(data_dir).resolve()
@@ -195,5 +212,6 @@ __all__ = [
     "check_no_overlap",
     "discover_files",
     "ensure_data_dir",
+    "escaping_link",
     "resolve_under_roots",
 ]

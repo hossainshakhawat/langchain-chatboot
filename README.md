@@ -56,7 +56,10 @@ uv sync --extra ollama            # or: --extra openai-compatible, --extra local
    uv run rag --json query "..."
    ```
 
-   A second `rag ingest` of an unchanged corpus makes zero embedding calls and zero store writes. A path you type on
+   A second `rag ingest` of an unchanged corpus makes zero embedding calls and zero store writes. Every ingest run has a
+   `request_id`: it is in the JSON report (also the HTTP response), at the end of the human summary line, on every log
+   line of the run (`ingest_started`, `document_ingested|skipped|failed`, `ingest_finished`) and on the monitoring
+   trace, so a run can be found by the id the command printed. A path you type on
    the command line is trusted; paths from `ingest.allowed_roots` (default `./data/inbox`, used when you give no PATH)
    and over HTTP are confined to those roots. `data_dir` (default `./.rag_data`) must not overlap any ingest path.
 
@@ -94,13 +97,13 @@ text, source names and file paths. `capture_content: true` is **accepted only wi
 hatch can send span **metadata** to a remote host (logged), never content. Enabling it logs
 `langfuse_content_capture_enabled` at WARNING. With it on, the metadata fields stay the same. One redaction layer (`observability/telemetry.py`) allows only the keys below with values of the
 stated shape (anything else is dropped and counted), and a second filter in the SDK adapter removes every other
-attribute, and the model name, token usage, level and type unless their value has the expected shape (a model name,
-`input`/`output` counts, an SDK level, one of the four observation types), before a batch leaves the process. The only values that are not from the table are fixed by this code, not by
+attribute, and the model name, token usage, level, status text and type unless their value has the expected shape (a model name,
+`input`/`output` counts, an SDK level, a status text that is one of this code's known status strings or error codes (anything else, including a lowercase word or an unknown code, is dropped), one of the four observation types), before a batch leaves the process. The only values that are not from the table are fixed by this code, not by
 your environment: the Langfuse environment is always `default` (`LANGFUSE_TRACING_ENVIRONMENT` is dropped), no release
 or version is sent (`LANGFUSE_RELEASE` and the CI/commit variables the SDK looks for are dropped), and the OTLP resource
 carries only `service.name=agentic-rag` (`OTEL_RESOURCE_ATTRIBUTES` and `OTEL_SERVICE_NAME` are not read). Ingest spans never carry content, whatever the setting.
 
-Shapes: `id` 4-32 hex characters; `task` like `r0-1`; `enum` lowercase letters, digits, `_` (at most 32); `code` an
+Shapes: `id` 4-32 hex characters that cannot be read as a number (request ids are 12 characters and start with a letter `a` to `f`, so a server that decodes string values as JSON cannot turn `965152243e52` into a float; an id that parses as a number is dropped and counted); `task` like `r0-1`; `enum` lowercase letters, digits, `_` (at most 32); `code` an
 upper-case error code; `name` a short model or exception class name (letters, digits, `_ . : / @ + -`); `count` an
 integer >= 0; `number` a finite number >= 0; `flag` true or false.
 
@@ -149,7 +152,46 @@ integer >= 0; `number` a finite number >= 0; `flag` true or false.
 
 Span names: `rag.query`, `dispatcher`, `retrieval_agent` (a Langfuse *retriever*), `aggregate`, `synthesizer`,
 `llm.dispatcher` / `llm.synthesizer` (Langfuse *generations*, with model and token usage), `embed` (an *embedding*),
-`rag.ingest`.
+`rag.ingest`, `rag.startup`.
+
+**Rejected requests.** A query that `RagApp.query` refuses before the graph runs (`INVALID_REQUEST` from its own checks,
+such as a blank or over-long question or a filter key that is not allowed, or a model override the privacy guard
+rejects) leaves one `rag.query` root span in error with its `error_code`, the request id and the
+question length, nothing else, and a `query_rejected` log line with the same id. This covers only what happens inside
+`RagApp.query`, after the HTTP layer has parsed and validated the request: a body the HTTP layer already refuses
+(`POST /query` with invalid JSON, a body that is too large, an unknown field, or a value out of range such as
+`top_k: 0`) is also answered `INVALID_REQUEST` (400) but never reaches `RagApp.query`, so it leaves no span and no
+`query_rejected` line. A store that cannot be opened after
+the monitoring client exists (`EMBEDDING_MISMATCH`, an unusable store) leaves one `rag.startup` root with its
+`error_code`. **Deliberately not traced:** anything that fails before the monitoring client is built (configuration
+errors, `PRIVACY_VIOLATION` including a rejected Langfuse host, an unusable `data_dir`): the privacy guard decides
+whether a monitoring host may be contacted at all, so a refusal by the guard must not open a connection of its own.
+
+**Level and status text.** The root `rag.query` is `WARNING` with the text `extractive_fallback` or `degraded` when the
+result is degraded, and `WARNING` with `child_error` when a span below it failed but the run was not marked otherwise
+(a model call that failed and was then retried successfully); it is `ERROR` with the error code when the query
+raises. A failed span is `ERROR` with its error code as text (`BUDGET_EXCEEDED`, `TIMEOUT`, `CANCELLED`, a `RagError`
+code) or the word `exception` (the class name is in `error_type`). A `retrieval_agent` that ended `failed` or `timeout`
+is `ERROR` too. **Its `error_code` is `TIMEOUT` for a timed-out step (embed or search), as on its `embed` child, and that is
+the span only:** the task result (`trace[].error.code`), the `agent_finished` log line and the `error_codes` in the
+`ALL_AGENTS_FAILED` details keep the classified public code `UPSTREAM_MODEL_ERROR`, which is unchanged. The span's
+`status=timeout` and `task_id` match the `status` and `task_id` on that log line, which is how to correlate them. Other
+failures carry the same classified code everywhere (`AGENT_CRASH`); an agent stopped by the token budget has
+`status=failed` and `error_code=BUDGET_EXCEEDED`.
+The text is always one of this code's own status strings (`degraded`, `extractive_fallback`, `documents_failed`, `child_error`, `exception`) or one of its known error codes, never
+a message. Each retry is logged as `retry_scheduled` with the request id of its query or ingest run, the attempt, the error code and class (never the message).
+An honest refusal (`NOT_FOUND`, empty context) is not a warning.
+
+**Timing.** A span's duration is the time spent inside that step of the running process. The `rag.query` root starts
+when the query body starts, so it is shorter than the wall time of `rag query` on the command line: starting the
+process (imports), opening the store and flushing the trace happen outside it. Two measurements were recorded here, on
+a busy 2-CPU machine with monitoring off, and they are different things. Three queries that were rejected at once took
+5.0, 7.1 and 7.7 s from the start of the command to its exit: that is the total, and it was not split into start-up,
+store open and exit. Separately, `rag --help`, which runs no query at all, took 9.8 s once (a single sample); it is
+the only figure here that isolates start-up, and it shows that process start-up alone can take several seconds on this
+machine. Neither number is the time before processing began. An embedding call is recorded with `tokens_estimated=true` (characters / 4) because the local embedding endpoint
+reports no token counts; chat calls carry the counts the server reported. The root's `input_tokens` and
+`output_tokens` are the sum of its children's.
 
 **Failure isolation.** Langfuse down, slow, full or misconfigured never fails or changes a query or an ingest, and
 span creation never waits on the network. Spans are handed to a background exporter; at most `queue_size` are in
