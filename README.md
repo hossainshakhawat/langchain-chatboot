@@ -163,7 +163,10 @@ whether a monitoring host may be contacted at all, so a refusal by the guard mus
 result is degraded, and `WARNING` with `child_error` when a span below it failed but the run was not marked otherwise
 (a model call that failed and was then retried successfully); it is `ERROR` with the error code when the query
 raises. A failed span is `ERROR` with its error code as text (`BUDGET_EXCEEDED`, `TIMEOUT`, `CANCELLED`, a `RagError`
-code) or the word `exception` (the class name is in `error_type`). The text is always a code or a lowercase word, never
+code) or the word `exception` (the class name is in `error_type`). A `retrieval_agent` that ended `failed` or `timeout`
+is `ERROR` too, with the same code its `embed` child shows (`TIMEOUT` for a timeout, otherwise the classified code such
+as `UPSTREAM_MODEL_ERROR`); an agent stopped by the token budget has `status=failed` and `error_code=BUDGET_EXCEEDED`.
+The text is always a code or a lowercase word, never
 a message. Each retry is logged as `retry_scheduled` with the attempt, the error code and class (never the message).
 An honest refusal (`NOT_FOUND`, empty context) is not a warning.
 

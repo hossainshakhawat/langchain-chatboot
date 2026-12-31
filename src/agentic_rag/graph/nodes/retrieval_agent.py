@@ -101,16 +101,27 @@ def make_retrieval_agent(deps: GraphDeps):
 
     async def retrieval_agent(payload: AgentTaskInput, runtime: Runtime[RunContext]) -> dict[str, Any]:
         with current_telemetry().span("retrieval_agent", kind="retriever", task_id=payload["task"]["task_id"]) as span:
-            out = await search_task(payload, runtime)
+            try:
+                out = await search_task(payload, runtime)
+            except BudgetExceeded:
+                # Re-raised: the exception marks the span; the status and code say the same thing the result would.
+                span.set(status="failed", error_code="BUDGET_EXCEEDED")
+                raise
             result: AgentResult = out["agent_results"][0]
+            # One convention with the children: a failed or timed-out agent is ERROR and carries the code its child
+            # spans carry (a timed-out step is TIMEOUT; anything else keeps the classified code, for example
+            # UPSTREAM_MODEL_ERROR, while its child shows the exception class as error_type).
+            code = "TIMEOUT" if result.status == "timeout" else (result.error.code if result.error else None)
             span.set(
                 status=result.status,
                 attempts=result.attempts,
                 latency_ms=result.latency_ms,
                 hits=len(result.chunks),
                 top_score=max((c.score for c in result.chunks), default=None),
-                error_code=result.error.code if result.error else None,
+                error_code=code,
             )
+            if result.status in ("failed", "timeout"):
+                span.level("ERROR", code or "exception")
             span.content(input=payload["task"]["sub_question"])
             return out
 
