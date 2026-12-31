@@ -108,7 +108,9 @@ def build_sources(
         if "\x00" in str(path):
             raise RagError("INVALID_REQUEST", "A path contains a NUL byte.", {"field": "paths"})
         resolved = path.resolve()
-        trusted = resolved if resolved.is_dir() else resolved.parent
+        # A typed directory is its own root; a typed file's root is the directory that holds it (as typed, so a link
+        # is judged by where the link sits, not by where it points: the same link gives the same code in a directory).
+        trusted = resolved if resolved.is_dir() else path.parent.resolve()
         sources.append(Source(kind="path", uri=str(path), path=path, loader=loader, trusted_root=trusted))
     if hf:
         options: dict[str, Any] = {}
