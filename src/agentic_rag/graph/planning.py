@@ -7,10 +7,12 @@ import re
 from collections.abc import Sequence
 
 from agentic_rag.graph.parsing import clean_questions
+from agentic_rag.graph.prompts import NOT_FOUND
 from agentic_rag.graph.state import AgentTask
 from agentic_rag.types import AgentResult, Citation, RetrievedChunk
 
 MARKER = re.compile(r" ?\[(\d{1,3})\]")
+_NOT_FOUND = re.compile(rf"^\W*{NOT_FOUND}\b", re.IGNORECASE)
 
 
 def normalize_plan(
@@ -99,6 +101,11 @@ def strip_invalid_markers(text: str, *, valid: int) -> tuple[str, list[int]]:
         return ""
 
     return MARKER.sub(keep, text), sorted(used)
+
+
+def is_not_found(text: str) -> bool:
+    """True when the model refused with the sentinel the prompt asks for (it must come first)."""
+    return _NOT_FOUND.match(text.strip()) is not None
 
 
 def citation_for(n: int, chunk: RetrievedChunk, snippet_chars: int = 300) -> Citation:

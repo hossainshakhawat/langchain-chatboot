@@ -40,7 +40,7 @@ flowchart TD
 ### Behaviour rules
 
 - **Ranking.** Dedupe by `chunk_id` keeping the best score; pick round-robin across sub-questions (each in score order) up to `max_context_chunks` and `max_context_tokens`, so none starves; final order score descending, then `chunk_id`.
-- **Insufficient evidence.** `status=insufficient_evidence`. `on_insufficient: hedge` (default) runs the synthesizer with a hedging prompt; `abstain` returns `abstain_message` with no LLM call; an empty context always abstains. `require_citations: true` turns an answer with no valid `[n]` marker into `insufficient_evidence`.
+- **Insufficient evidence.** `status=insufficient_evidence`. `on_insufficient: hedge` (default) runs the synthesizer with a hedging prompt; `abstain` returns `abstain_message` with no LLM call; an empty context always abstains. `require_citations: true` turns an answer with no valid `[n]` marker into `insufficient_evidence`. **The model refuses with `NOT_FOUND`:** the synthesizer prompt asks for the single word `NOT_FOUND` when the sources do not state the answer to this exact question; code maps a reply that starts with it to `insufficient_evidence` with the fixed abstain message (`degraded` unchanged: an honest refusal is not a failure). This only helps when the model complies, and it cannot catch a near-miss (a value from a similar passage about another subject): that needs the M2.2 grader.
 - **`max_rewrite_rounds = 0` (the only M1 value):** the graph is built without grader and rewriter; `evidence_sufficient` is `null`.
 - **Degraded flags and fallbacks:** see [Degraded modes](#degraded-modes); `degraded=true` whenever any agent ended `failed`, `timeout` or `skipped`, or any fallback fired.
 

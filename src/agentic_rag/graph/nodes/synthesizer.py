@@ -10,7 +10,7 @@ from langgraph.runtime import Runtime
 from agentic_rag.errors import RagError, UpstreamModelError
 from agentic_rag.graph.deps import GraphDeps
 from agentic_rag.graph.nodes.dispatcher import content_text
-from agentic_rag.graph.planning import build_citations, render_sources, strip_invalid_markers
+from agentic_rag.graph.planning import build_citations, is_not_found, render_sources, strip_invalid_markers
 from agentic_rag.graph.prompts import SYSTEM_PROMPTS, USER_SYNTH
 from agentic_rag.graph.state import RagState
 from agentic_rag.observability import current_telemetry
@@ -64,6 +64,8 @@ def make_synthesizer(deps: GraphDeps):
                 raise RagError("INTERNAL", "The synthesizer failed unexpectedly.")
             raise UpstreamModelError(details=error.details)
         text = content_text(outcome.value.content).strip()  # type: ignore[union-attr]
+        if is_not_found(text):  # the refusal the prompt asks for: an honest abstention, not a degraded run
+            return {**base, "answer": abstain, "citations": [], "status": "insufficient_evidence", "degraded": degraded}
         cleaned, used = strip_invalid_markers(text, valid=len(context))
         citations = build_citations(context, used)
         if (not used and cfg.synthesizer.require_citations) or not cleaned:
