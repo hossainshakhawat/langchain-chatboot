@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import html
 import re
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
+from urllib.parse import unquote, urlsplit
 
 from agentic_rag.graph.parsing import clean_questions
 from agentic_rag.graph.prompts import NOT_FOUND
@@ -20,7 +21,6 @@ _SOURCE_TAG = re.compile(
     r"<\s*(?:/\s*)?sources?\b[^>]{0,500}>|\[\s*(?:/\s*)?sources?\b[^\]]{0,500}\]", re.IGNORECASE
 )
 _FILE_URL = re.compile(r"file://[^\s)>\]\"']*", re.IGNORECASE)
-_LOCAL_PATH = re.compile(r"(?<![\w/.:])(?:/[\w.\-~+@%]*[\w\-~+@%]){2,}/?")
 
 
 def normalize_plan(
@@ -111,13 +111,41 @@ def strip_invalid_markers(text: str, *, valid: int) -> tuple[str, list[int]]:
     return MARKER.sub(keep, text), sorted(used)
 
 
-def clean_answer(text: str) -> str:
-    """Remove what the model copied out of the prompt: source tags, file URLs and absolute local paths.
+def _source_paths(sources: Iterable[str]) -> list[str]:
+    """Local paths named by the given source URIs, decoded and as written, longest first.
 
-    Paths belong in the structured ``citations`` field, not in the prose (privacy). Text without any of them comes
-    back unchanged; otherwise the blanks the removal leaves are collapsed.
+    A ``file://`` URI gives its path; so does a bare absolute path. Anything else (a dataset row, a title, a document
+    id) names no local file.
     """
-    cleaned = _LOCAL_PATH.sub("", _FILE_URL.sub("", _SOURCE_TAG.sub("", text)))
+    paths: set[str] = set()
+    for uri in sources:
+        if uri[:7].lower() == "file://":
+            try:
+                raw = urlsplit(uri).path
+            except ValueError:
+                continue
+        elif uri.startswith("/"):
+            raw = uri
+        else:
+            continue
+        paths.update(form for form in (raw, unquote(raw)) if len(form) > 1)
+    return sorted(paths, key=len, reverse=True)
+
+
+def clean_answer(text: str, sources: Iterable[str] = ()) -> str:
+    """Remove what the model copied out of the prompt: source tags, ``file://`` URLs and the paths of ``sources``.
+
+    ``sources`` are the URIs of the chunks the model was given. Only those paths are removed, so a URL route such as
+    ``GET /v1/orders`` or a path the model was not shown stays. Paths belong in the structured ``citations`` field,
+    not in the prose (privacy). Text without any of them comes back unchanged; otherwise the blanks the removal
+    leaves are collapsed.
+    """
+    cleaned = _FILE_URL.sub("", _SOURCE_TAG.sub("", text))
+    paths = _source_paths(sources)
+    if paths:
+        # Not inside a longer path, a name or a file extension; a full stop that ends the sentence may follow.
+        alternatives = "|".join(re.escape(path) for path in paths)
+        cleaned = re.sub(rf"(?<![\w.\-~+@%/])(?:{alternatives})(?![\w\-/]|\.\w)", "", cleaned)
     if cleaned == text:
         return text
     cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)

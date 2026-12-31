@@ -17,6 +17,7 @@ from agentic_rag.graph.planning import (
     has_substance,
     is_not_found,
     render_sources,
+    source_of,
     strip_invalid_markers,
 )
 from agentic_rag.graph.prompts import SYSTEM_PROMPTS, USER_SYNTH
@@ -79,7 +80,9 @@ def make_synthesizer(deps: GraphDeps):
         text = content_text(outcome.value.content).strip()  # type: ignore[union-attr]
         if is_not_found(text):  # the refusal the prompt asks for: an honest abstention, not a degraded run
             return {**base, "answer": abstain, "citations": [], "status": "insufficient_evidence", "degraded": degraded}
-        cleaned, used = strip_invalid_markers(clean_answer(text), valid=len(context))
+        cleaned, used = strip_invalid_markers(
+            clean_answer(text, [source_of(chunk) for chunk in context]), valid=len(context)
+        )
         if not has_substance(cleaned):  # empty, or only markers such as "[1]": it says nothing, whatever it cites
             return {**base, "answer": abstain, "citations": [], "status": "insufficient_evidence", "degraded": True}
         citations = build_citations(context, used)
