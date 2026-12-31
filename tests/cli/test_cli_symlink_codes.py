@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from tests.cli.test_cli import embed_calls, rag, write_config
+from tests.cli.test_cli import CORPUS, embed_calls, err, rag, write_config
 from tests.fake_server import FakeServer
 
 TEXT = "The kettle is on the second shelf of the pantry cupboard.\n" * 3
@@ -80,3 +80,24 @@ def test_a_plain_typed_file_is_unchanged(tmp_path: Path) -> None:
     with FakeServer() as server:
         result = rag(write_config(tmp_path, server.url), "ingest", str(tmp_path / "plain.txt"))
     assert result.exit_code == 0 and json.loads(result.stdout)["documents_ingested"] == 1
+
+
+def test_a_reset_with_a_link_into_data_dir_is_rejected_and_keeps_the_index(tmp_path: Path) -> None:
+    """Review: the escape check came before the overlap check, so the link was a per-document failure and --reset
+    still wiped the index. The overlap rule applies to a typed link's target too, before anything is reset."""
+    with FakeServer() as server:
+        config = write_config(tmp_path, server.url)
+        assert rag(config, "ingest", str(CORPUS)).exit_code == 0
+        embedded = embed_calls(server)
+        planted = tmp_path / "data" / "planted.txt"
+        planted.write_text(TEXT)
+        link = tmp_path / "box" / "into_data.txt"
+        link.parent.mkdir()
+        link.symlink_to(planted)
+        rejected = rag(config, "ingest", str(link), "--reset")
+        assert rejected.exit_code == 2 and err(rejected)["code"] == "PATH_NOT_ALLOWED"
+        assert "overlaps data_dir" in err(rejected)["message"]
+        again = rag(config, "ingest", str(CORPUS))
+        assert again.exit_code == 0 and json.loads(again.stdout)["documents_skipped"] == 3
+        assert json.loads(again.stdout)["documents_ingested"] == 0
+        assert embed_calls(server) == embedded, "the index survived: nothing needed re-embedding"

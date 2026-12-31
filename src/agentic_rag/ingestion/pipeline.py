@@ -143,6 +143,7 @@ class IngestionPipeline:
                 trusted = source.trusted_root.resolve()
                 escape = escaping_link(source.path, trusted)
                 if escape is not None:  # a per-document failure, like the same link met inside a directory
+                    check_no_overlap(Path(source.path).resolve(), data_dir)  # still a rejected input, before any reset
                     failures.append(escape)
                     continue
                 resolved = resolve_under_roots(source.path, [trusted])
