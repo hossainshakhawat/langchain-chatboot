@@ -1,0 +1,44 @@
+"""The token budget is also checked after the synthesizer's call (issue #10)."""
+
+from __future__ import annotations
+
+import pytest
+from langchain_core.messages import AIMessage
+
+from agentic_rag.errors import RagError
+from tests.fakes import ScriptedChatModel
+from tests.integration.test_graph import ask, make_deps
+
+
+def spent(reply: str, tokens_in: int, tokens_out: int) -> AIMessage:
+    usage = {"input_tokens": tokens_in, "output_tokens": tokens_out, "total_tokens": tokens_in + tokens_out}
+    return AIMessage(content=reply, usage_metadata=usage)  # type: ignore[arg-type]
+
+
+async def test_a_synthesizer_call_that_overspends_the_budget_degrades_to_the_extractive_fallback() -> None:
+    """A 400-token budget used to finish as 'answered' after a 1,472-token query."""
+    synth = ScriptedChatModel(script=[spent("The bearing must stay under 70 degrees [1].", 1401, 71)])
+    result = await ask(make_deps(synth=synth, limits={"max_tokens_per_request": 400}))
+    assert result.status == "extractive_fallback" and result.answer_mode == "extractive" and result.degraded is True
+    assert result.citations and result.usage.input_tokens >= 1401  # the call that was paid for stays visible
+
+
+async def test_an_overspending_synthesizer_raises_budget_exceeded_when_the_fallback_is_off() -> None:
+    synth = ScriptedChatModel(script=[spent("The bearing must stay under 70 degrees [1].", 1401, 71)])
+    deps = make_deps(synth=synth, limits={"max_tokens_per_request": 400, "extractive_fallback": False})
+    with pytest.raises(RagError) as info:
+        await ask(deps)
+    assert info.value.code == "BUDGET_EXCEEDED" and info.value.details["used"] >= 1401
+
+
+async def test_an_answer_that_stays_inside_the_budget_is_still_answered() -> None:
+    synth = ScriptedChatModel(script=[spent("The bearing must stay under 70 degrees [1].", 100, 20)])
+    result = await ask(make_deps(synth=synth, limits={"max_tokens_per_request": 400}))
+    assert result.status == "answered" and result.degraded is False
+
+
+async def test_the_budget_is_not_checked_after_the_calls_that_lead_to_the_synthesizer() -> None:
+    """The embed call may cross the line; the retrieval it paid for must still reach the synthesizer's own check."""
+    synth = ScriptedChatModel(script=[spent("The bearing must stay under 70 degrees [1].", 10, 5)])
+    result = await ask(make_deps(synth=synth, limits={"max_tokens_per_request": 400}))
+    assert result.status == "answered"

@@ -73,6 +73,9 @@ def make_synthesizer(deps: GraphDeps):
             if error is None or error.code == "INTERNAL":
                 raise RagError("INTERNAL", "The synthesizer failed unexpectedly.")
             raise UpstreamModelError(details=error.details)
+        # The budget is checked before every call; this is the last call, so check what it cost as well. A spent
+        # budget ends the query like one spent before the call: the extractive fallback (or BUDGET_EXCEEDED).
+        ctx.tracker.check_budget()
         text = content_text(outcome.value.content).strip()  # type: ignore[union-attr]
         if is_not_found(text):  # the refusal the prompt asks for: an honest abstention, not a degraded run
             return {**base, "answer": abstain, "citations": [], "status": "insufficient_evidence", "degraded": degraded}
