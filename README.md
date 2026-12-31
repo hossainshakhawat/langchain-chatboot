@@ -173,6 +173,14 @@ The text is always a code or a lowercase word, never
 a message. Each retry is logged as `retry_scheduled` with the attempt, the error code and class (never the message).
 An honest refusal (`NOT_FOUND`, empty context) is not a warning.
 
+**Timing.** A span's duration is the time spent inside that step of the running process. The `rag.query` root starts
+when the query body starts, so it is shorter than the wall time of `rag query` on the command line: starting the
+process (imports), opening the store and flushing the trace happen outside it. Measured here, the command line needed
+5 to 10 s before doing anything even for a query that was rejected at once, on a busy 2-CPU machine, with monitoring
+off. An embedding call is recorded with `tokens_estimated=true` (characters / 4) because the local embedding endpoint
+reports no token counts; chat calls carry the counts the server reported. The root's `input_tokens` and
+`output_tokens` are the sum of its children's.
+
 **Failure isolation.** Langfuse down, slow, full or misconfigured never fails or changes a query or an ingest, and
 span creation never waits on the network. Spans are handed to a background exporter; at most `queue_size` are in
 flight and the rest are dropped and counted; export errors are counted and logged once. **Exit is bounded:** a
