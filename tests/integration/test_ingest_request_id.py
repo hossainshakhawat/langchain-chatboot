@@ -6,7 +6,11 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
+import structlog
+
 from agentic_rag.ingestion.loaders.base import Source
+from agentic_rag.observability.logging import configure_logging
 from tests.api.test_api import client, make_app
 from tests.cli.test_cli import CORPUS, rag, write_config
 from tests.fake_server import FakeServer
@@ -74,6 +78,24 @@ async def test_the_trace_root_has_the_same_id_and_is_a_warning_when_documents_fa
     root = backend.span("rag.ingest")
     assert report.failures and root["attrs"]["request_id"] == report.request_id
     assert root["level"] == "WARNING" and root["status_message"] == "documents_failed" and root["error"] is False
+
+
+async def test_an_ingest_log_line_carries_the_run_id_and_none_of_the_callers_other_context(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Review: with text logging off a document_text bound around the call appeared on every ingest log line."""
+    app, _, _ = build(tmp_path)
+    inbox = tmp_path / "in"
+    inbox.mkdir()
+    (inbox / "good.txt").write_text("The kettle is on the second shelf of the pantry cupboard.\n" * 3)
+    configure_logging(level="INFO", fmt="json")
+    with structlog.contextvars.bound_contextvars(document_text="CANARY-DOCUMENT-TEXT"):
+        report = await app.ingest([Source(kind="path", uri=str(inbox), path=inbox, trusted_root=inbox)])
+    out = capsys.readouterr().out
+    events = [json.loads(line) for line in out.splitlines() if line.startswith("{")]
+    assert {"ingest_started", "ingest_finished"} <= {e["event"] for e in events}
+    assert all(e["request_id"] == report.request_id and "document_text" not in e for e in events)
+    assert "CANARY-DOCUMENT-TEXT" not in out
 
 
 async def test_a_clean_ingest_keeps_the_default_level(tmp_path: Path) -> None:

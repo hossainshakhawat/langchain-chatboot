@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import sys
+from collections.abc import Mapping, MutableMapping
 from typing import Any, TextIO
 
 import structlog
@@ -28,13 +29,21 @@ def text_fields(text: str, *, log_text: bool) -> dict[str, Any]:
     return fields
 
 
+def _bound_request_id(_logger: Any, _method: str, event_dict: MutableMapping[str, Any]) -> Mapping[str, Any]:
+    """Add the run's ``request_id`` from the logging context and nothing else the caller bound there."""
+    request_id = structlog.contextvars.get_contextvars().get("request_id")
+    if request_id is None:
+        return event_dict
+    return {"request_id": request_id, **event_dict}  # a value passed on the call itself wins
+
+
 def configure_logging(*, level: str = "INFO", fmt: str = "json", stream: TextIO | None = None) -> None:
     renderer: Any = (
         structlog.processors.JSONRenderer() if fmt == "json" else structlog.dev.ConsoleRenderer(colors=False)
     )
     structlog.configure(
         processors=[
-            structlog.contextvars.merge_contextvars,  # an ingest run binds its request_id here
+            _bound_request_id,  # an ingest run binds its request_id; other bound fields are not logged
             structlog.processors.add_log_level,
             structlog.processors.TimeStamper(fmt="iso", key="ts"),
             renderer,
