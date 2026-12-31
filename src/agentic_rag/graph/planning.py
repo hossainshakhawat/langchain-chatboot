@@ -13,10 +13,11 @@ from agentic_rag.graph.state import AgentTask
 from agentic_rag.types import AgentResult, Citation, RetrievedChunk
 
 MARKER = re.compile(r" ?\[(\d{1,3})\]")
-_NOT_FOUND = re.compile(rf"^\W*{NOT_FOUND}\b", re.IGNORECASE)
+_NOT_FOUND = re.compile(rf"\W*{NOT_FOUND}(?:\W|\[\d{{1,3}}\])*", re.IGNORECASE)
 # What a small model copies out of the prompt: the <source ...> / </source> / <sources> tags, the same header in square
-# brackets, file URLs and absolute local paths. Bounded repeats keep hostile input linear; the whitespace after the
-# optional slash sits inside its group, so the spaces around it can only be split one way.
+# brackets and file URLs (the paths of the given sources are removed in clean_answer). Bounded repeats keep hostile
+# input linear; the whitespace after the optional slash sits inside its group, so the spaces around it can only be
+# split one way.
 _SOURCE_TAG = re.compile(
     r"<\s*(?:/\s*)?sources?\b[^>]{0,500}>|\[\s*(?:/\s*)?sources?\b[^\]]{0,500}\]", re.IGNORECASE
 )
@@ -159,8 +160,12 @@ def has_substance(text: str) -> bool:
 
 
 def is_not_found(text: str) -> bool:
-    """True when the model refused with the sentinel the prompt asks for (it must come first)."""
-    return _NOT_FOUND.match(text.strip()) is not None
+    """True when the whole reply is the refusal sentinel the prompt asks for.
+
+    Punctuation, emphasis and trailing ``[n]`` markers around it are allowed; any other word makes it an answer (a
+    sentence that merely starts with ``NOT_FOUND`` is one). Call it on text the copied wrappers were stripped from.
+    """
+    return _NOT_FOUND.fullmatch(text.strip()) is not None
 
 
 def citation_for(n: int, chunk: RetrievedChunk, snippet_chars: int = 300) -> Citation:

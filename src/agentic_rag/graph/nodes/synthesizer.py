@@ -78,11 +78,11 @@ def make_synthesizer(deps: GraphDeps):
         # budget ends the query like one spent before the call: the extractive fallback (or BUDGET_EXCEEDED).
         ctx.tracker.check_budget()
         text = content_text(outcome.value.content).strip()  # type: ignore[union-attr]
+        # Wrappers the model copied come off first: a refusal inside <source ...> tags is still a refusal.
+        text = clean_answer(text, [source_of(chunk) for chunk in context])
         if is_not_found(text):  # the refusal the prompt asks for: an honest abstention, not a degraded run
             return {**base, "answer": abstain, "citations": [], "status": "insufficient_evidence", "degraded": degraded}
-        cleaned, used = strip_invalid_markers(
-            clean_answer(text, [source_of(chunk) for chunk in context]), valid=len(context)
-        )
+        cleaned, used = strip_invalid_markers(text, valid=len(context))
         if not has_substance(cleaned):  # empty, or only markers such as "[1]": it says nothing, whatever it cites
             return {**base, "answer": abstain, "citations": [], "status": "insufficient_evidence", "degraded": True}
         citations = build_citations(context, used)
