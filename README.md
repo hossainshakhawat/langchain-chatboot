@@ -172,8 +172,12 @@ result is degraded, and `WARNING` with `child_error` when a span below it failed
 (a model call that failed and was then retried successfully); it is `ERROR` with the error code when the query
 raises. A failed span is `ERROR` with its error code as text (`BUDGET_EXCEEDED`, `TIMEOUT`, `CANCELLED`, a `RagError`
 code) or the word `exception` (the class name is in `error_type`). A `retrieval_agent` that ended `failed` or `timeout`
-is `ERROR` too, with the same code its `embed` child shows (`TIMEOUT` for a timeout, otherwise the classified code such
-as `UPSTREAM_MODEL_ERROR`); an agent stopped by the token budget has `status=failed` and `error_code=BUDGET_EXCEEDED`.
+is `ERROR` too. **Its `error_code` is `TIMEOUT` for a timed-out step (embed or search), as on its `embed` child, and that is
+the span only:** the task result (`trace[].error.code`), the `agent_finished` log line and the `error_codes` in the
+`ALL_AGENTS_FAILED` details keep the classified public code `UPSTREAM_MODEL_ERROR`, which is unchanged. The span's
+`status=timeout` and `task_id` match the `status` and `task_id` on that log line, which is how to correlate them. Other
+failures carry the same classified code everywhere (`AGENT_CRASH`); an agent stopped by the token budget has
+`status=failed` and `error_code=BUDGET_EXCEEDED`.
 The text is always one of this code's own status strings (`degraded`, `extractive_fallback`, `documents_failed`, `child_error`, `exception`) or one of its known error codes, never
 a message. Each retry is logged as `retry_scheduled` with the request id of its query or ingest run, the attempt, the error code and class (never the message).
 An honest refusal (`NOT_FOUND`, empty context) is not a warning.

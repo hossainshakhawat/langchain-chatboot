@@ -110,8 +110,10 @@ def make_retrieval_agent(deps: GraphDeps):
                 raise
             result: AgentResult = out["agent_results"][0]
             # One convention with the children: a failed or timed-out agent is ERROR and carries the code its child
-            # spans carry (a timed-out step is TIMEOUT; anything else keeps the classified code, for example
-            # UPSTREAM_MODEL_ERROR, while its child shows the exception class as error_type).
+            # spans carry. Only the SPAN says TIMEOUT for a timed-out step (embed or search); the AgentResult, the
+            # agent_finished log line and the ALL_AGENTS_FAILED error details keep the classified public code
+            # (UPSTREAM_MODEL_ERROR, from runtime.error_info), which must not change. status=timeout and task_id on
+            # the span correlate it with them. Any other failure keeps the classified code on the span too.
             code = "TIMEOUT" if result.status == "timeout" else (result.error.code if result.error else None)
             span.set(
                 status=result.status,
