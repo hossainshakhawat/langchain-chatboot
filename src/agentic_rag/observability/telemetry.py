@@ -31,7 +31,7 @@ from typing import Any, Literal, Protocol
 
 import structlog
 
-from agentic_rag.errors import RagError
+from agentic_rag.errors import ERROR_CODES, RagError
 
 log = structlog.get_logger("agentic_rag.observability")
 
@@ -99,10 +99,16 @@ def _numeric(value: str) -> bool:
 #: The levels a span may be given besides the default; ``ERROR`` is also what an exception sets.
 SPAN_LEVELS = frozenset({"WARNING", "ERROR"})
 
+#: The status strings this code sets besides an error code: the whole list a span's status text can come from.
+STATUS_TEXTS = frozenset({"degraded", "extractive_fallback", "documents_failed", "child_error", "exception"})
+
 
 def is_status_text(value: object) -> bool:
-    """A span's status text is a code (``BUDGET_EXCEEDED``) or an enum (``degraded``): never prose, never content."""
-    return isinstance(value, str) and any(_SHAPES[shape].fullmatch(value) for shape in ("code", "enum"))
+    """A span's status text is a known error code (``BUDGET_EXCEEDED``) or a known status string (``degraded``).
+
+    Never prose, never content: a value that merely has the shape of a code or a lowercase word is not enough.
+    """
+    return isinstance(value, str) and (value in STATUS_TEXTS or value in ERROR_CODES)
 
 
 def is_valid_metadata(key: str, value: object) -> bool:

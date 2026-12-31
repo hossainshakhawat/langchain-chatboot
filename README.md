@@ -98,7 +98,7 @@ hatch can send span **metadata** to a remote host (logged), never content. Enabl
 `langfuse_content_capture_enabled` at WARNING. With it on, the metadata fields stay the same. One redaction layer (`observability/telemetry.py`) allows only the keys below with values of the
 stated shape (anything else is dropped and counted), and a second filter in the SDK adapter removes every other
 attribute, and the model name, token usage, level, status text and type unless their value has the expected shape (a model name,
-`input`/`output` counts, an SDK level, a status text shaped like an error code or a lowercase word, one of the four observation types), before a batch leaves the process. The only values that are not from the table are fixed by this code, not by
+`input`/`output` counts, an SDK level, a status text that is one of this code's known status strings or error codes (anything else, including a lowercase word or an unknown code, is dropped), one of the four observation types), before a batch leaves the process. The only values that are not from the table are fixed by this code, not by
 your environment: the Langfuse environment is always `default` (`LANGFUSE_TRACING_ENVIRONMENT` is dropped), no release
 or version is sent (`LANGFUSE_RELEASE` and the CI/commit variables the SDK looks for are dropped), and the OTLP resource
 carries only `service.name=agentic-rag` (`OTEL_RESOURCE_ATTRIBUTES` and `OTEL_SERVICE_NAME` are not read). Ingest spans never carry content, whatever the setting.
@@ -169,7 +169,7 @@ raises. A failed span is `ERROR` with its error code as text (`BUDGET_EXCEEDED`,
 code) or the word `exception` (the class name is in `error_type`). A `retrieval_agent` that ended `failed` or `timeout`
 is `ERROR` too, with the same code its `embed` child shows (`TIMEOUT` for a timeout, otherwise the classified code such
 as `UPSTREAM_MODEL_ERROR`); an agent stopped by the token budget has `status=failed` and `error_code=BUDGET_EXCEEDED`.
-The text is always a code or a lowercase word, never
+The text is always one of this code's own status strings (`degraded`, `extractive_fallback`, `documents_failed`, `child_error`, `exception`) or one of its known error codes, never
 a message. Each retry is logged as `retry_scheduled` with the attempt, the error code and class (never the message).
 An honest refusal (`NOT_FOUND`, empty context) is not a warning.
 

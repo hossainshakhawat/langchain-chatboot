@@ -32,12 +32,15 @@ def dropped(attributes: dict[str, Any]) -> set[str]:
     return set(patch.delete_attributes) if patch else set()
 
 
-@pytest.mark.parametrize("text", ["degraded", "extractive_fallback", "BUDGET_EXCEEDED", "child_error", "a1_b2"])
-def test_a_status_text_with_the_shape_of_a_code_or_an_enum_is_kept(text: str) -> None:
+@pytest.mark.parametrize("text", ["degraded", "extractive_fallback", "BUDGET_EXCEEDED", "child_error", "exception"])
+def test_a_known_status_string_or_error_code_is_kept(text: str) -> None:
     assert dropped({f"{PREFIX}status_message": text}) == set()
 
 
-@pytest.mark.parametrize("text", [f"failed {CANARY}", "has spaces", "x" * 80, "", "Mixed_Case", "a\nb", 3])
+@pytest.mark.parametrize(
+    "text",
+    [f"failed {CANARY}", "has spaces", "x" * 80, "", "Mixed_Case", "a\nb", 3, "confidential", "CONFIDENTIAL", "a1_b2"],
+)
 def test_any_other_status_text_is_deleted(text: Any) -> None:
     assert dropped({f"{PREFIX}status_message": text}) == {f"{PREFIX}status_message"}
 
@@ -53,3 +56,18 @@ def test_the_level_and_the_status_text_are_exported() -> None:
         [span] = [s for s in spans_of(server) if s.name == "rag.query"]
         attrs = attrs_of(span)
         assert attrs[f"{PREFIX}level"] == "WARNING" and attrs[f"{PREFIX}status_message"] == "degraded"
+
+
+def test_a_lowercase_canary_as_status_text_never_reaches_the_collector() -> None:
+    """Review: 'confidential' passed as the status text arrived unchanged with content capture off."""
+    with fake_langfuse() as server:
+        tel = telemetry(server.url, capture=False)
+        with tel.span("rag.query", request_id="a1b2c3") as root:
+            root.level("WARNING", "confidential")
+        tel.flush()
+        assert server.wait_for(1)
+        tel.shutdown()
+        [span] = [s for s in spans_of(server) if s.name == "rag.query"]
+        attrs = attrs_of(span)
+        assert attrs[f"{PREFIX}level"] == "WARNING" and f"{PREFIX}status_message" not in attrs
+        assert "confidential" not in repr(attrs)
