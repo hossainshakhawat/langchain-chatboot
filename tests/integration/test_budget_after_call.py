@@ -37,8 +37,14 @@ async def test_an_answer_that_stays_inside_the_budget_is_still_answered() -> Non
     assert result.status == "answered" and result.degraded is False
 
 
-async def test_the_budget_is_not_checked_after_the_calls_that_lead_to_the_synthesizer() -> None:
-    """The embed call may cross the line; the retrieval it paid for must still reach the synthesizer's own check."""
+async def test_the_embed_call_may_cross_the_budget_and_its_retrieval_still_reaches_the_fallback() -> None:
+    """The embedding alone (7 tokens) crosses a 5-token limit. The check comes before every call, not after the
+    ones that lead to the synthesizer, so the search still runs; the synthesizer's own check then stops it before
+    it starts, and the excerpts the embedding paid for are what the fallback returns."""
     synth = ScriptedChatModel(script=[spent("The bearing must stay under 70 degrees [1].", 10, 5)])
-    result = await ask(make_deps(synth=synth, limits={"max_tokens_per_request": 400}))
-    assert result.status == "answered"
+    result = await ask(make_deps(synth=synth, limits={"max_tokens_per_request": 5}))
+    assert result.usage.llm_calls == 1  # only the embedding was called ...
+    assert result.usage.input_tokens + result.usage.output_tokens > 5  # ... and it alone crossed the limit
+    assert result.status == "extractive_fallback" and result.answer_mode == "extractive"
+    assert result.citations and "[1]" in (result.answer or "")  # the retrieved excerpts, numbered
+    assert synth.call_count == 0  # synthesis never started
