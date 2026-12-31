@@ -180,9 +180,12 @@ An honest refusal (`NOT_FOUND`, empty context) is not a warning.
 
 **Timing.** A span's duration is the time spent inside that step of the running process. The `rag.query` root starts
 when the query body starts, so it is shorter than the wall time of `rag query` on the command line: starting the
-process (imports), opening the store and flushing the trace happen outside it. Measured here, the command line needed
-5 to 10 s before doing anything even for a query that was rejected at once, on a busy 2-CPU machine, with monitoring
-off. An embedding call is recorded with `tokens_estimated=true` (characters / 4) because the local embedding endpoint
+process (imports), opening the store and flushing the trace happen outside it. Two measurements were recorded here, on
+a busy 2-CPU machine with monitoring off, and they are different things. Three queries that were rejected at once took
+5.0, 7.1 and 7.7 s from the start of the command to its exit: that is the total, and it was not split into start-up,
+store open and exit. Separately, `rag --help`, which runs no query at all, took 9.8 s once (a single sample); it is
+the only figure here that isolates start-up, and it shows that process start-up alone can take several seconds on this
+machine. Neither number is the time before processing began. An embedding call is recorded with `tokens_estimated=true` (characters / 4) because the local embedding endpoint
 reports no token counts; chat calls carry the counts the server reported. The root's `input_tokens` and
 `output_tokens` are the sum of its children's.
 
