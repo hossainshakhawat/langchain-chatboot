@@ -14,8 +14,11 @@ from agentic_rag.types import AgentResult, Citation, RetrievedChunk
 MARKER = re.compile(r" ?\[(\d{1,3})\]")
 _NOT_FOUND = re.compile(rf"^\W*{NOT_FOUND}\b", re.IGNORECASE)
 # What a small model copies out of the prompt: the <source ...> / </source> / <sources> tags, the same header in square
-# brackets, file URLs and absolute local paths. Bounded repeats keep hostile input linear.
-_SOURCE_TAG = re.compile(r"<\s*/?\s*sources?\b[^>]{0,500}>|\[\s*/?\s*sources?\b[^\]]{0,500}\]", re.IGNORECASE)
+# brackets, file URLs and absolute local paths. Bounded repeats keep hostile input linear; the whitespace after the
+# optional slash sits inside its group, so the spaces around it can only be split one way.
+_SOURCE_TAG = re.compile(
+    r"<\s*(?:/\s*)?sources?\b[^>]{0,500}>|\[\s*(?:/\s*)?sources?\b[^\]]{0,500}\]", re.IGNORECASE
+)
 _FILE_URL = re.compile(r"file://[^\s)>\]\"']*", re.IGNORECASE)
 _LOCAL_PATH = re.compile(r"(?<![\w/.:])(?:/[\w.\-~+@%]*[\w\-~+@%]){2,}/?")
 

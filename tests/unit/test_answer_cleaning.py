@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from agentic_rag.graph.planning import clean_answer
@@ -60,8 +62,32 @@ def test_cleaning_collapses_the_blank_space_it_leaves_behind() -> None:
 
 
 def test_cleaning_never_fails_on_hostile_input() -> None:
-    for text in ("<" * 5000, "[" * 5000, "/" * 5000, "<source " * 2000, "file://" * 2000, "\x00<source>\x00"):
+    for text in (
+        "<" * 5000,
+        "[" * 5000,
+        "/" * 5000,
+        "<source " * 2000,
+        "file://" * 2000,
+        "\x00<source>\x00",
+        "< " * 5000,
+        "</ " * 3000,
+        "[ " * 5000,
+    ):
         assert isinstance(clean_answer(text), str)
+
+
+@pytest.mark.parametrize("opener", ["<", "[", "</", "[/"])
+def test_a_long_run_of_spaces_after_an_opener_takes_linear_time(opener: str) -> None:
+    """Review: two whitespace runs around the optional slash could split the same spaces many ways (quadratic):
+    0.07, 0.31 and 1.38 CPU seconds at 4,000, 8,000 and 16,000 spaces blocked the event loop."""
+    text = opener + " " * 16_000 + "!"
+    started = time.process_time()
+    assert clean_answer(text) == text
+    assert time.process_time() - started < 0.5
+
+
+def test_spaced_tags_are_still_removed() -> None:
+    assert clean_answer("a < / source > b < sources n=1 > c [ / source ] d") == "a b c d"
 
 
 async def test_raw_source_tags_and_local_paths_never_reach_the_answer() -> None:
