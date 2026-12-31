@@ -180,7 +180,7 @@ def ingest(
             typer.echo(
                 f"{report.documents_ingested} ingested, {report.documents_skipped} unchanged, "
                 f"{len(report.failures)} failed; {report.chunks_upserted} chunks written, "
-                f"{report.chunks_deleted} stale removed"
+                f"{report.chunks_deleted} stale removed (request_id={report.request_id})"
             )
             for failure in report.failures:
                 typer.echo(f"  failed: {failure.source_uri}: {failure.error.code}: {failure.error.message}", err=True)

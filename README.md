@@ -56,7 +56,10 @@ uv sync --extra ollama            # or: --extra openai-compatible, --extra local
    uv run rag --json query "..."
    ```
 
-   A second `rag ingest` of an unchanged corpus makes zero embedding calls and zero store writes. A path you type on
+   A second `rag ingest` of an unchanged corpus makes zero embedding calls and zero store writes. Every ingest run has a
+   `request_id`: it is in the JSON report (also the HTTP response), at the end of the human summary line, on every log
+   line of the run (`ingest_started`, `document_ingested|skipped|failed`, `ingest_finished`) and on the monitoring
+   trace, so a run can be found by the id the command printed. A path you type on
    the command line is trusted; paths from `ingest.allowed_roots` (default `./data/inbox`, used when you give no PATH)
    and over HTTP are confined to those roots. `data_dir` (default `./.rag_data`) must not overlap any ingest path.
 

@@ -149,9 +149,17 @@ class RagApp:
             self.usage,
             load_dataset_fn=self.load_dataset_fn,
         )
-        # One trace per ingest run, counts only: no file names, paths, dataset ids or document text.
-        with use_telemetry(self.telemetry), self.telemetry.span("rag.ingest", request_id=new_request_id()) as span:
+        # One trace per ingest run, counts only: no file names, paths, dataset ids or document text. The run's id is
+        # bound to every log line of the run, goes into the report (CLI and HTTP output) and is the trace's id.
+        request_id = new_request_id()
+        with (
+            use_telemetry(self.telemetry),
+            structlog.contextvars.bound_contextvars(request_id=request_id),
+            self.telemetry.span("rag.ingest", request_id=request_id) as span,
+        ):
+            log.info("ingest_started", reset=reset)
             report = await pipeline.ingest(sources, run_chunking=chunking, reset=reset, on_progress=on_progress)
+            report.request_id = request_id
             span.set(
                 documents_seen=report.documents_seen,
                 documents_ingested=report.documents_ingested,
@@ -162,6 +170,8 @@ class RagApp:
                 reset=reset,
                 **{f"failures_{code}": n for code, n in Counter(f.error.code for f in report.failures).items()},
             )
+            if report.failures:
+                span.level("WARNING", "documents_failed")  # a partly failed run (exit code 3) is not a green trace
             return report
 
     @staticmethod

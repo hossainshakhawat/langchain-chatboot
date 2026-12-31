@@ -99,6 +99,7 @@ class DocumentFailure(Model):
 
 
 class IngestReport(Model):
+    request_id: str | None = None  # the id of the run: the same one the logs and the monitoring trace carry
     documents_seen: int = 0
     documents_ingested: int = 0
     documents_skipped: int = 0

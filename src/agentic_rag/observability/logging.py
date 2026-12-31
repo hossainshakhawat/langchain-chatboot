@@ -34,6 +34,7 @@ def configure_logging(*, level: str = "INFO", fmt: str = "json", stream: TextIO 
     )
     structlog.configure(
         processors=[
+            structlog.contextvars.merge_contextvars,  # an ingest run binds its request_id here
             structlog.processors.add_log_level,
             structlog.processors.TimeStamper(fmt="iso", key="ts"),
             renderer,
