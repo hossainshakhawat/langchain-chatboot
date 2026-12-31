@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import random
+import secrets
 import threading
 import time
 from collections.abc import Awaitable, Callable
@@ -21,6 +22,15 @@ T = TypeVar("T")
 
 TRANSIENT_STATUS = frozenset({408, 409, 429, 500, 502, 503, 504})
 TRANSIENT_NAME_SUFFIXES = ("RateLimitError", "APIConnectionError", "APITimeoutError")
+
+
+def new_request_id() -> str:
+    """12 hex characters that cannot be read as a number.
+
+    The first character is a letter (a to f), so a monitoring server that decodes string values as JSON never turns
+    an id such as ``965152243e52`` into the float 9.65152243e+60 (QA issue #11).
+    """
+    return secrets.choice("abcdef") + secrets.token_hex(6)[:11]
 
 
 # ---------------------------------------------------------------- usage and budget

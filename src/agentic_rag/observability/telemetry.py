@@ -82,7 +82,18 @@ def _valid(key: str, value: object) -> bool:
         return _is_count(value)
     if shape == "number":
         return not isinstance(value, bool) and isinstance(value, int | float) and math.isfinite(value) and value >= 0
-    return isinstance(value, str) and _SHAPES[shape].match(value) is not None
+    if not isinstance(value, str) or _SHAPES[shape].match(value) is None:
+        return False
+    return not (shape == "id" and _numeric(value))
+
+
+def _numeric(value: str) -> bool:
+    """True when a monitoring server that decodes string values as JSON would read ``value`` as a number."""
+    try:
+        float(value)
+    except ValueError:
+        return False
+    return True
 
 
 def is_valid_metadata(key: str, value: object) -> bool:

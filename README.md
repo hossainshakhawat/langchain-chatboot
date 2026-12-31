@@ -100,7 +100,7 @@ your environment: the Langfuse environment is always `default` (`LANGFUSE_TRACIN
 or version is sent (`LANGFUSE_RELEASE` and the CI/commit variables the SDK looks for are dropped), and the OTLP resource
 carries only `service.name=agentic-rag` (`OTEL_RESOURCE_ATTRIBUTES` and `OTEL_SERVICE_NAME` are not read). Ingest spans never carry content, whatever the setting.
 
-Shapes: `id` 4-32 hex characters; `task` like `r0-1`; `enum` lowercase letters, digits, `_` (at most 32); `code` an
+Shapes: `id` 4-32 hex characters that cannot be read as a number (request ids are 12 characters and start with a letter `a` to `f`, so a server that decodes string values as JSON cannot turn `965152243e52` into a float; an id that parses as a number is dropped and counted); `task` like `r0-1`; `enum` lowercase letters, digits, `_` (at most 32); `code` an
 upper-case error code; `name` a short model or exception class name (letters, digits, `_ . : / @ + -`); `count` an
 integer >= 0; `number` a finite number >= 0; `flag` true or false.
 

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import uuid
 from typing import Any
 
 import structlog
@@ -15,7 +14,7 @@ from agentic_rag.graph.deps import GraphDeps
 from agentic_rag.graph.planning import extractive_answer, merge_context
 from agentic_rag.observability import current_telemetry
 from agentic_rag.observability.logging import question_fields
-from agentic_rag.runtime import Deadline, RunContext, UsageTracker
+from agentic_rag.runtime import Deadline, RunContext, UsageTracker, new_request_id
 from agentic_rag.types import AgentResult, DeadlineHit, QueryResult
 
 log = structlog.get_logger("agentic_rag.graph")
@@ -66,7 +65,7 @@ async def run_query(
     tracker: UsageTracker | None = None,
 ) -> QueryResult:
     """Run one query as one trace: the root span reports the outcome; failures record their code and re-raise."""
-    request_id = request_id or uuid.uuid4().hex[:12]
+    request_id = request_id or new_request_id()
     with current_telemetry().span("rag.query", request_id=request_id, question_chars=len(question)) as span:
         span.content(input=question)
         result = await _run_query(

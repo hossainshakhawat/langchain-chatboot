@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import time
-import uuid
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
@@ -25,7 +24,7 @@ from agentic_rag.ingestion.security import ensure_data_dir
 from agentic_rag.llm import build_chat_models, build_embeddings
 from agentic_rag.observability import NOOP, Telemetry, use_telemetry
 from agentic_rag.observability.factory import build_telemetry
-from agentic_rag.runtime import UsageTracker
+from agentic_rag.runtime import UsageTracker, new_request_id
 from agentic_rag.store.base import ChunkStore
 from agentic_rag.store.chroma import ChromaChunkStore
 from agentic_rag.types import ChunkingOverrides, IngestReport, QueryResult, Scalar
@@ -130,7 +129,7 @@ class RagApp:
             load_dataset_fn=self.load_dataset_fn,
         )
         # One trace per ingest run, counts only: no file names, paths, dataset ids or document text.
-        with use_telemetry(self.telemetry), self.telemetry.span("rag.ingest", request_id=uuid.uuid4().hex[:12]) as span:
+        with use_telemetry(self.telemetry), self.telemetry.span("rag.ingest", request_id=new_request_id()) as span:
             report = await pipeline.ingest(sources, run_chunking=chunking, reset=reset, on_progress=on_progress)
             span.set(
                 documents_seen=report.documents_seen,
