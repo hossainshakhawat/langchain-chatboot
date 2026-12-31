@@ -13,6 +13,11 @@ from agentic_rag.types import AgentResult, Citation, RetrievedChunk
 
 MARKER = re.compile(r" ?\[(\d{1,3})\]")
 _NOT_FOUND = re.compile(rf"^\W*{NOT_FOUND}\b", re.IGNORECASE)
+# What a small model copies out of the prompt: the <source ...> / </source> / <sources> tags, the same header in square
+# brackets, file URLs and absolute local paths. Bounded repeats keep hostile input linear.
+_SOURCE_TAG = re.compile(r"<\s*/?\s*sources?\b[^>]{0,500}>|\[\s*/?\s*sources?\b[^\]]{0,500}\]", re.IGNORECASE)
+_FILE_URL = re.compile(r"file://[^\s)>\]\"']*", re.IGNORECASE)
+_LOCAL_PATH = re.compile(r"(?<![\w/.:])(?:/[\w.\-~+@%]*[\w\-~+@%]){2,}/?")
 
 
 def normalize_plan(
@@ -101,6 +106,20 @@ def strip_invalid_markers(text: str, *, valid: int) -> tuple[str, list[int]]:
         return ""
 
     return MARKER.sub(keep, text), sorted(used)
+
+
+def clean_answer(text: str) -> str:
+    """Remove what the model copied out of the prompt: source tags, file URLs and absolute local paths.
+
+    Paths belong in the structured ``citations`` field, not in the prose (privacy). Text without any of them comes
+    back unchanged; otherwise the blanks the removal leaves are collapsed.
+    """
+    cleaned = _LOCAL_PATH.sub("", _FILE_URL.sub("", _SOURCE_TAG.sub("", text)))
+    if cleaned == text:
+        return text
+    cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
+    cleaned = re.sub(r"[ \t]+\n", "\n", cleaned)
+    return re.sub(r"\n{3,}", "\n\n", cleaned).strip()
 
 
 def has_substance(text: str) -> bool:
